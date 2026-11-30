@@ -332,13 +332,20 @@ public class ChatService {
                 });
     }
 
-    /** True if this conversation is currently hidden from [user]'s list
+    /** Batch-loads the "delete chat" cutoffs for [user] in one query, keyed by partner id. */
+    private Map<Long, Long> batchHiddenSince(User user) {
+        Map<Long, Long> result = new HashMap<>();
+        for (Object[] row : chatVisibilityRepository.findHiddenChats(user)) {
+            result.put((Long) row[0], (Long) row[1]);
+        }
+        return result;
+    }
+
+    /** True if this conversation is currently hidden from the user's list
      *  (i.e. deleteChat was called and no newer message has arrived since). */
-    private boolean isHidden(User user, User partner, Message lastMsg) {
-        return chatVisibilityRepository.findByUserAndPartner(user, partner)
-                .map(ChatVisibility::getHiddenSinceMessageId)
-                .map(hiddenSince -> lastMsg == null || lastMsg.getId() <= hiddenSince)
-                .orElse(false);
+    private static boolean isHidden(Map<Long, Long> hiddenSinceByPartner, Long partnerId, Message lastMsg) {
+        Long hiddenSince = hiddenSinceByPartner.get(partnerId);
+        return hiddenSince != null && (lastMsg == null || lastMsg.getId() <= hiddenSince);
     }
 
     @Transactional(readOnly = true)
@@ -352,11 +359,12 @@ public class ChatService {
 
         List<Long> partnerIds = filtered.stream().map(User::getId).toList();
         Map<Long, Message> lastMessages = batchLastMessages(user, partnerIds);
+        Map<Long, Long> hiddenSince = batchHiddenSince(user);
 
         List<User> visible = new ArrayList<>();
         for (User partner : filtered) {
             Message lastMsg = lastMessages.get(partner.getId());
-            if (!isHidden(user, partner, lastMsg)) {
+            if (!isHidden(hiddenSince, partner.getId(), lastMsg)) {
                 visible.add(partner);
             }
         }
@@ -422,11 +430,12 @@ public class ChatService {
         List<Long> partnerIds = filtered.stream().map(User::getId).toList();
         Map<Long, Message> lastMessages = batchLastMessages(user, partnerIds);
         Map<Long, Long> unreadCounts = batchUnreadCounts(partnerIds, user);
+        Map<Long, Long> hiddenSince = batchHiddenSince(user);
 
         List<ConversationSummaryDto> summaries = new ArrayList<>();
         for (User partner : filtered) {
             Message lastMsg = lastMessages.get(partner.getId());
-            if (isHidden(user, partner, lastMsg)) {
+            if (isHidden(hiddenSince, partner.getId(), lastMsg)) {
                 continue;
             }
             long unread = unreadCounts.getOrDefault(partner.getId(), 0L);
