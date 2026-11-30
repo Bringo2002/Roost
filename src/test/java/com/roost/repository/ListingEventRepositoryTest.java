@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
@@ -79,6 +80,17 @@ class ListingEventRepositoryTest {
         return em.persist(p);
     }
 
+    private Property listingAt(String title, Double latitude, Double longitude) {
+        Property p = listing(title);
+        p.setLatitude(latitude);
+        p.setLongitude(longitude);
+        return em.persist(p);
+    }
+
+    private void userEvent(Long userId, Property property, ListingEventType type, Instant at) {
+        em.persist(new ListingEvent(property, userId, null, type, at));
+    }
+
     private void event(Property property, ListingEventType type, Instant at) {
         em.persist(new ListingEvent(property, null, "device-1", type, at));
     }
@@ -121,6 +133,70 @@ class ListingEventRepositoryTest {
                 listingEventRepository.countByPropertyAndTypeSince(Instant.now());
 
         assertTrue(counts.isEmpty());
+    }
+
+    private static final List<String> ENGAGEMENT_TYPES = List.of("CLICK", "SAVE", "CHAT_STARTED", "APPLICATION");
+
+    @Test
+    @DisplayName("findEngagementPoints: a user's actions on located listings, newest first, with their coordinates")
+    void findEngagementPoints_returnsTheUsersPointsNewestFirst() {
+        Instant now = Instant.now();
+        Property muthaiga = listingAt("muthaiga", -1.2540, 36.8330);
+        Property kilimani = listingAt("kilimani", -1.2900, 36.7850);
+        userEvent(owner.getId(), muthaiga, ListingEventType.SAVE, now.minus(2, ChronoUnit.DAYS));
+        userEvent(owner.getId(), kilimani, ListingEventType.CLICK, now.minus(1, ChronoUnit.DAYS));
+        em.flush();
+        em.clear();
+
+        List<ListingEventRepository.EngagementPoint> points = listingEventRepository.findEngagementPoints(
+                owner.getId(), now.minus(30, ChronoUnit.DAYS), ENGAGEMENT_TYPES, PageRequest.of(0, 50));
+
+        assertEquals(2, points.size());
+        assertEquals("CLICK", points.get(0).getEventType());
+        assertEquals(-1.2900, points.get(0).getLatitude());
+        assertEquals(36.7850, points.get(0).getLongitude());
+        assertEquals("SAVE", points.get(1).getEventType());
+        assertEquals(-1.2540, points.get(1).getLatitude());
+    }
+
+    @Test
+    @DisplayName("findEngagementPoints: leaves out other users, impressions, old events and listings without coordinates")
+    void findEngagementPoints_filters() {
+        Instant now = Instant.now();
+        Long other = owner.getId() + 1_000_000L;
+        Property located = listingAt("located", -1.2540, 36.8330);
+        Property unlocated = listing("unlocated");
+        userEvent(owner.getId(), located, ListingEventType.SAVE, now.minus(1, ChronoUnit.DAYS));       // kept
+        userEvent(owner.getId(), located, ListingEventType.IMPRESSION, now.minus(1, ChronoUnit.DAYS)); // not a type asked for
+        userEvent(owner.getId(), located, ListingEventType.CLICK, now.minus(60, ChronoUnit.DAYS));     // before the window
+        userEvent(owner.getId(), unlocated, ListingEventType.SAVE, now.minus(1, ChronoUnit.DAYS));     // no coordinates
+        userEvent(other, located, ListingEventType.SAVE, now.minus(1, ChronoUnit.DAYS));               // someone else
+        em.flush();
+        em.clear();
+
+        List<ListingEventRepository.EngagementPoint> points = listingEventRepository.findEngagementPoints(
+                owner.getId(), now.minus(30, ChronoUnit.DAYS), ENGAGEMENT_TYPES, PageRequest.of(0, 50));
+
+        assertEquals(1, points.size());
+        assertEquals("SAVE", points.get(0).getEventType());
+    }
+
+    @Test
+    @DisplayName("findEngagementPoints: the page size bounds the result, keeping the newest")
+    void findEngagementPoints_isBoundedByThePage() {
+        Instant now = Instant.now();
+        Property p = listingAt("p", -1.2540, 36.8330);
+        for (int days = 1; days <= 5; days++) {
+            userEvent(owner.getId(), p, ListingEventType.CLICK, now.minus(days, ChronoUnit.DAYS));
+        }
+        em.flush();
+        em.clear();
+
+        List<ListingEventRepository.EngagementPoint> points = listingEventRepository.findEngagementPoints(
+                owner.getId(), now.minus(30, ChronoUnit.DAYS), ENGAGEMENT_TYPES, PageRequest.of(0, 2));
+
+        assertEquals(2, points.size());
+        assertTrue(points.get(0).getCreatedAt().isAfter(points.get(1).getCreatedAt()));
     }
 
     @Test
