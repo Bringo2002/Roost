@@ -35,7 +35,8 @@ import java.time.Instant;
         name = "listing_events",
         indexes = {
                 @Index(name = "idx_listing_events_property_created", columnList = "property_id, created_at"),
-                @Index(name = "idx_listing_events_created", columnList = "created_at")
+                @Index(name = "idx_listing_events_created", columnList = "created_at"),
+                @Index(name = "idx_listing_events_user_created", columnList = "user_id, created_at")
         })
 public class ListingEvent {
 
