@@ -78,4 +78,19 @@ public interface ListingEventRepository extends JpaRepository<ListingEvent, Long
                                                @Param("since") Instant since,
                                                @Param("types") List<String> types,
                                                Pageable pageable);
+
+    /**
+     * The listings a user has had an IMPRESSION event for since {@code since},
+     * each once, so a feed can show them less than listings the user has not
+     * seen. Ids only: no listing is loaded. Served by the (user_id,
+     * created_at) index.
+     */
+    @Query("""
+            SELECT DISTINCT e.property.id
+            FROM ListingEvent e
+            WHERE e.userId = :userId
+              AND e.eventType = 'IMPRESSION'
+              AND e.createdAt >= :since
+            """)
+    List<Long> findImpressedPropertyIds(@Param("userId") Long userId, @Param("since") Instant since);
 }

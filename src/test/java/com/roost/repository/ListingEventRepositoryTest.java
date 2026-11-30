@@ -22,7 +22,9 @@ import org.testcontainers.utility.DockerImageName;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -197,6 +199,31 @@ class ListingEventRepositoryTest {
 
         assertEquals(2, points.size());
         assertTrue(points.get(0).getCreatedAt().isAfter(points.get(1).getCreatedAt()));
+    }
+
+    @Test
+    @DisplayName("findImpressedPropertyIds: a user's impressions since the cutoff, each listing once")
+    void findImpressedPropertyIds_distinctRecentImpressionsOfTheUser() {
+        Instant now = Instant.now();
+        Long other = owner.getId() + 1_000_000L;
+        Property seen = listing("seen");
+        Property seenTwice = listing("seenTwice");
+        Property clickedOnly = listing("clickedOnly");
+        Property tooOld = listing("tooOld");
+        Property someoneElses = listing("someoneElses");
+        userEvent(owner.getId(), seen, ListingEventType.IMPRESSION, now.minus(1, ChronoUnit.DAYS));
+        userEvent(owner.getId(), seenTwice, ListingEventType.IMPRESSION, now.minus(1, ChronoUnit.DAYS));
+        userEvent(owner.getId(), seenTwice, ListingEventType.IMPRESSION, now.minus(2, ChronoUnit.DAYS));
+        userEvent(owner.getId(), clickedOnly, ListingEventType.CLICK, now.minus(1, ChronoUnit.DAYS));
+        userEvent(owner.getId(), tooOld, ListingEventType.IMPRESSION, now.minus(20, ChronoUnit.DAYS));
+        userEvent(other, someoneElses, ListingEventType.IMPRESSION, now.minus(1, ChronoUnit.DAYS));
+        em.flush();
+        em.clear();
+
+        List<Long> ids = listingEventRepository.findImpressedPropertyIds(owner.getId(), now.minus(7, ChronoUnit.DAYS));
+
+        assertEquals(Set.of(seen.getId(), seenTwice.getId()), new HashSet<>(ids));
+        assertEquals(2, ids.size());
     }
 
     @Test

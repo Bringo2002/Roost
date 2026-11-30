@@ -727,4 +727,38 @@ class PropertyRepositoryTest {
         assertTrue(statements <= 6,
                 "expected a small, row-count-independent number of statements, got " + statements);
     }
+
+    @Test
+    @DisplayName("findPublishedGeoPoints: every published listing newest first, keeping those without coordinates, nothing else")
+    void findPublishedGeoPoints_publishedOnlyNewestFirstKeepingUnlocated() {
+        Property located = listing(owner, "located", "PUBLISHED", true, false);
+        located.setLatitude(-1.2540);
+        located.setLongitude(36.8330);
+        Property taken = listing(owner, "taken", "PUBLISHED", false, false); // Taken is still published
+        Property draft = listing(owner, "draft", "DRAFT", true, false);
+        flushAndClear();
+
+        List<PropertyRepository.GeoPoint> points = propertyRepository.findPublishedGeoPoints(PageRequest.of(0, 50));
+
+        assertEquals(List.of(taken.getId(), located.getId()),
+                points.stream().map(PropertyRepository.GeoPoint::getId).toList());
+        assertEquals(null, points.get(0).getLatitude());
+        assertEquals(-1.2540, points.get(1).getLatitude());
+        assertEquals(36.8330, points.get(1).getLongitude());
+        assertFalse(points.stream().anyMatch(point -> point.getId().equals(draft.getId())));
+    }
+
+    @Test
+    @DisplayName("findPublishedGeoPoints: the page size caps the candidates, keeping the newest")
+    void findPublishedGeoPoints_isBoundedByThePage() {
+        listing(owner, "old", "PUBLISHED", true, false);
+        Property newer = listing(owner, "newer", "PUBLISHED", true, false);
+        Property newest = listing(owner, "newest", "PUBLISHED", true, false);
+        flushAndClear();
+
+        List<PropertyRepository.GeoPoint> points = propertyRepository.findPublishedGeoPoints(PageRequest.of(0, 2));
+
+        assertEquals(List.of(newest.getId(), newer.getId()),
+                points.stream().map(PropertyRepository.GeoPoint::getId).toList());
+    }
 }
