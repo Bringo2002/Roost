@@ -7,6 +7,7 @@ Short, tested procedures for problems that have already happened once.
 | [EC2 access and env changes](ec2-access-and-env-changes.md) | You need to get onto the server or change a value in `/etc/roost/env` |
 | [Photo upload fails with HTTP 403](photo-upload-403.md) | The app shows "R2 rejected upload (HTTP 403)" when adding photos |
 | [Login fails with "incorrect ending byte at 44"](login-invalid-base64-jwt-secret.md) | Email and Google login both fail with a base64 decoding message |
+| [Loading a country's major roads](roads-import.md) | You need to load or refresh the roads used for "distance from the main road" |
 
 ## Writing and publishing a runbook
 
