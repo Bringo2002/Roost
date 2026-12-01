@@ -36,3 +36,7 @@ build/
 *.diff
 *.patch
 deploy/aws/env.production
+
+### Python tooling (tools/) ###
+__pycache__/
+*.pyc
