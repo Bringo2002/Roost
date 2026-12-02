@@ -6,7 +6,7 @@ This file is binding operating instructions for any AI coding agent working in t
 
 ## 1. Scope of This Repository
 
-This repository (`Roost`) owns **Layer 1 — Data/Infra** and **Layer 2 — API/Business Logic** of the Roost platform. It is a Spring Boot 3.5 application running on Java 21, built with Maven, backed by PostgreSQL, and deployed on AWS: a single EC2 instance (Amazon Linux 2023, systemd service `roost`, Nginx in front) with a managed RDS PostgreSQL database. Deployment files live in `deploy/aws/`.
+This repository (`Roost`) owns **Layer 1 — Data/Infra** and **Layer 2 — API/Business Logic** of the Roost platform. It is a Spring Boot 4.1 application (`spring-boot-starter-parent` 4.1.1 in `pom.xml`) running on Java 21, built with Maven, backed by PostgreSQL, and deployed on AWS: a single EC2 instance (Amazon Linux 2023, systemd service `roost`, Nginx in front) with a managed RDS PostgreSQL database. Deployment files live in `deploy/aws/`.
 
 The sibling repository `roost_app` owns Layer 3 (Flutter client). It is **entirely out of scope** for any agent session here.
 
@@ -171,6 +171,8 @@ When changing the schema:
 1. Add the next `V<n>__short_description.sql` file. Never edit a migration that has already been applied.
 2. Add or update the field on the JPA `@Entity` class in `src/main/java/com/roost/model/`.
 3. In the same migration, backfill existing rows before adding a NOT NULL or CHECK constraint. If the migration can fail on existing data, audit production data first.
+
+**`pg_trgm` is a hard requirement, not best-effort.** `V1__baseline_schema.sql` runs `CREATE EXTENSION IF NOT EXISTS pg_trgm`, and `V2__add_extended_columns_and_indexes.sql` creates six trigram GIN indexes (`*_trgm`, using `gin_trgm_ops`) with no fallback. If the extension is unavailable on a database, the migration fails and the application does not start; it does not degrade to search without trigram indexes. The comment above those indexes in V2 says "best-effort", which is wrong. It is left as is because Flyway checksums every applied migration, comments included, so editing V2 can fail validation on the deployed RDS database. To confirm a database has it: `SELECT extname FROM pg_extension WHERE extname = 'pg_trgm';`.
 
 ### Dependency Checks
 
