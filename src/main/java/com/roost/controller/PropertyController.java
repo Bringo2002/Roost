@@ -88,11 +88,28 @@ public class PropertyController {
     public List<PropertyResponseDto> getAllProperties(
             @RequestParam(required = false) Double lat,
             @RequestParam(required = false) Double lng,
+            // Optional ordering. Absent keeps nearest-first (with lat/lng) or newest-first.
+            // The only value today is "for_you": the signed-in user's feed, ranked by the
+            // areas their activity points at; lat/lng then only order what is left over.
+            // Anyone not signed in, or without activity yet, gets the plain feed.
+            @RequestParam(required = false) String sort,
             @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size) {
+            @RequestParam(required = false) Integer size,
+            @AuthenticationPrincipal User user) {
+        boolean forYou = false;
+        if (sort != null && !sort.isBlank()) {
+            if (!"for_you".equalsIgnoreCase(sort.trim())) {
+                throw ApiException.badRequest("Unknown sort '" + sort + "'. Expected: for_you");
+            }
+            forYou = true;
+        }
         // Always paginated: a bare request gets the first page of
         // DEFAULT_PAGE_SIZE, and size is capped at MAX_PAGE_SIZE.
         Pageable pageable = boundedPageable(page, size);
+        if (forYou) {
+            Long userId = user != null ? user.getId() : null;
+            return PropertyResponseDto.from(propertyService.getForYouProperties(userId, lat, lng, pageable));
+        }
         return PropertyResponseDto.from(propertyService.getAllProperties(lat, lng, pageable));
     }
 

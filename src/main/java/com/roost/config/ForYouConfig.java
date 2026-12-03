@@ -28,6 +28,8 @@ public class ForYouConfig {
                 env.getProperty(p + "max-events", Integer.class, d.maxEvents()),
                 env.getProperty(p + "cluster-radius-meters", Double.class, d.clusterRadiusMeters()),
                 env.getProperty(p + "max-anchors", Integer.class, d.maxAnchors()),
-                env.getProperty(p + "min-anchor-weight", Double.class, d.minAnchorWeight()));
+                env.getProperty(p + "min-anchor-weight", Double.class, d.minAnchorWeight()),
+                env.getProperty(p + "seen-penalty", Double.class, d.seenPenalty()),
+                env.getProperty(p + "candidate-limit", Integer.class, d.candidateLimit()));
     }
 }
