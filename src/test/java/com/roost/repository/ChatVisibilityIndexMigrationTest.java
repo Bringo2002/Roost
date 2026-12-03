@@ -1,13 +1,11 @@
 package com.roost.repository;
 
+import com.roost.testsupport.SharedPostgres;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -23,14 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * chat_visibility (user_id, partner_id), and checks that the unique rule on
  * that pair, and the index behind it, are still there afterwards.
  */
-@Testcontainers
 class ChatVisibilityIndexMigrationTest {
 
     private static final String DUPLICATE_INDEX = "idx_chat_visibility_user_partner";
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static PostgreSQLContainer<?> postgres = SharedPostgres.container();
 
     private String createDatabase(String name) throws SQLException {
         try (Connection admin = DriverManager.getConnection(
