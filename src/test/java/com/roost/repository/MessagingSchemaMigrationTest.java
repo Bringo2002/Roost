@@ -1,13 +1,11 @@
 package com.roost.repository;
 
+import com.roost.testsupport.SharedPostgres;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * same either way: the columns exist, existing messages are kept, and the
  * uniqueness rules for reactions and hidden chats still hold.
  */
-@Testcontainers
 class MessagingSchemaMigrationTest {
 
     private static final List<String> MESSAGE_COLUMNS = List.of(
@@ -36,9 +33,7 @@ class MessagingSchemaMigrationTest {
             "attachment_storage_key", "attachment_nonce", "attachment_meta",
             "attachment_meta_nonce", "timestamp", "version");
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static PostgreSQLContainer<?> postgres = SharedPostgres.container();
 
     private String createDatabase(String name) throws SQLException {
         try (Connection admin = DriverManager.getConnection(

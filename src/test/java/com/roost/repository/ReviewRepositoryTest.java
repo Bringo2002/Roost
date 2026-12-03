@@ -4,6 +4,7 @@ import com.roost.model.Property;
 import com.roost.model.Review;
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.testsupport.SharedPostgres;
 import com.roost.util.EmailNormalizer;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,9 +19,6 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -51,7 +49,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DataJpaTest(properties = "spring.sql.init.mode=never")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Testcontainers
 class ReviewRepositoryTest {
 
     @TestConfiguration
@@ -68,10 +65,8 @@ class ReviewRepositoryTest {
 
     private static final List<String> CAPTURED_SQL = new CopyOnWriteArrayList<>();
 
-    @Container
     @ServiceConnection
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static PostgreSQLContainer<?> postgres = SharedPostgres.container();
 
     @Autowired
     private ReviewRepository reviewRepository;

@@ -1,12 +1,10 @@
 package com.roost.repository;
 
+import com.roost.testsupport.SharedPostgres;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -24,12 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the rules the database itself enforces on road segments, plus the
  * bounding-box query the nearest-road lookup will rely on.
  */
-@Testcontainers
 class MajorRoadMigrationTest {
 
-    @Container
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static PostgreSQLContainer<?> postgres = SharedPostgres.container();
 
     private static final String COLUMNS = "country_code, osm_way_id, name, ref, road_class, "
             + "start_lat, start_lng, end_lat, end_lng, min_lat, max_lat, min_lng, max_lng";

@@ -6,6 +6,7 @@ import com.roost.model.Role;
 import com.roost.model.User;
 import com.roost.model.VerificationAuditEvent;
 import com.roost.model.VerificationDocument;
+import com.roost.testsupport.SharedPostgres;
 import com.roost.util.EmailNormalizer;
 import jakarta.persistence.PersistenceException;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,9 +18,6 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -37,13 +35,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DataJpaTest(properties = "spring.sql.init.mode=never")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Testcontainers
 class VerificationRepositoriesTest {
 
-    @Container
     @ServiceConnection
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static PostgreSQLContainer<?> postgres = SharedPostgres.container();
 
     @Autowired
     private AuthorityClaimRepository claims;
