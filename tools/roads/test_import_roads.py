@@ -141,7 +141,13 @@ class ConvertTest(unittest.TestCase):
         road = feature({"highway": "trunk", "name": "X"}, [[[36.7, -1.3], [36.71, -1.29]]],
                        geometry_type="MultiLineString")
 
-        self.assertEqual(roads.convert(road, "KE", CLASSES, 1), ([], "not_line"))
+        self.assertEqual(roads.convert(road, "KE", CLASSES, 1), ([], "not_line:MultiLineString"))
+
+    def test_a_closed_way_exported_as_a_polygon_is_named_in_the_skip_reason(self):
+        ring = [[36.7, -1.3], [36.71, -1.3], [36.71, -1.29], [36.7, -1.3]]
+        road = feature({"highway": "primary", "name": "Roundabout"}, [ring], geometry_type="Polygon")
+
+        self.assertEqual(roads.convert(road, "KE", CLASSES, 1), ([], "not_line:Polygon"))
 
     def test_bad_coordinates_skip_the_whole_road(self):
         road = feature({"highway": "trunk", "name": "X"}, [[36.7, -1.3], [999, 0], [36.71, -1.29]])
@@ -377,6 +383,36 @@ esac
         self.assertNotIn("w/highway=motorway,trunk,primary", calls)
         self.assertIn("export", calls)
         self.assertIn("geojsonseq", calls)
+
+    def test_asks_osmium_to_include_the_openstreetmap_ids(self):
+        self.run_main()
+
+        self.assertIn("--add-unique-id=type_id", self.log.read_text(encoding="utf-8"))
+
+    def test_refuses_to_write_made_up_ids(self):
+        import contextlib
+        import io
+        no_id = dict(THIKA)
+        del no_id["id"]
+        self.geojson.write_text(as_line(no_id), encoding="utf-8")
+        errors = io.StringIO()
+
+        with contextlib.redirect_stderr(errors):
+            result = self.run_main()
+
+        self.assertEqual(result, 1)
+        self.assertFalse((self.out / "KE-load.sql").exists())
+        self.assertFalse((self.out / "KE-roads.csv").exists())
+        self.assertIn("without an OpenStreetMap id", errors.getvalue())
+        self.assertIn("Thika Road", errors.getvalue(), "the first record is shown to help find the id")
+
+    def test_the_override_writes_stand_in_ids_when_asked(self):
+        no_id = dict(THIKA)
+        del no_id["id"]
+        self.geojson.write_text(as_line(no_id), encoding="utf-8")
+
+        self.assertEqual(self.run_main("--allow-missing-ids"), 0)
+        self.assertTrue((self.out / "KE-load.sql").exists())
 
     def test_fails_when_osmium_is_missing(self):
         self.assertEqual(roads.main(["--country", "KE", "--pbf", str(self.pbf), "--out", str(self.out),
