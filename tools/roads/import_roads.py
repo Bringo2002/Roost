@@ -152,7 +152,8 @@ def convert(
 ) -> Tuple[List[Segment], Optional[str]]:
     """The segments of one road feature, or no segments and the reason it was skipped.
 
-    Reasons: ``class`` (not a class we keep), ``not_line`` (not a plain line),
+    Reasons: ``class`` (not a class we keep), ``not_line:<type>`` (not a plain
+    line; the geometry type is named so the report shows what was left out),
     ``unlabelled`` (no name and no reference), ``bad_geometry``.
     """
     props = feature.get("properties") or {}
@@ -162,7 +163,7 @@ def convert(
 
     geometry = feature.get("geometry") or {}
     if geometry.get("type") != "LineString":
-        return [], "not_line"
+        return [], "not_line:%s" % geometry.get("type")
 
     name = clean(props.get("name"), NAME_MAX)
     ref = clean(props.get("ref"), REF_MAX)
@@ -200,6 +201,7 @@ class Report:
     by_class: Counter = field(default_factory=Counter)
     names: Counter = field(default_factory=Counter)
     ways_without_id: int = 0
+    sample: str = ""
     min_lat: float = 90.0
     max_lat: float = -90.0
     min_lng: float = 180.0
@@ -220,6 +222,8 @@ def write_segments(
             if feature is None:
                 continue
             counter += 1
+            if not report.sample:
+                report.sample = line.strip().lstrip("\x1e").strip()[:400]
             had_id = way_id(feature) is not None
             segments, reason = convert(feature, country_code, classes, counter)
             if reason is not None:
@@ -353,6 +357,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="comma-separated road classes (default: %(default)s)")
     parser.add_argument("--out", type=Path, default=Path("roads-out"), help="folder for the output files")
     parser.add_argument("--osmium", default="osmium", help="the osmium command (default: %(default)s)")
+    parser.add_argument("--allow-missing-ids", action="store_true",
+                        help="write the load files even if some roads have no OpenStreetMap id "
+                             "(their osm_way_id will then be a stand-in number)")
     args = parser.parse_args(argv)
 
     try:
@@ -377,12 +384,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         exported = Path(temp) / "roads.geojsonseq"
         run([args.osmium, "tags-filter", str(args.pbf), "w/highway=%s" % ",".join(classes),
              "-o", str(filtered), "--overwrite"])
-        run([args.osmium, "export", str(filtered), "-f", "geojsonseq", "-o", str(exported), "--overwrite"])
+        run([args.osmium, "export", str(filtered), "-f", "geojsonseq", "--add-unique-id=type_id",
+             "-o", str(exported), "--overwrite"])
         with open(exported, encoding="utf-8") as lines:
             report = write_segments(lines, csv_path, country, classes)
 
     if report.segments == 0:
         sys.stderr.write("No road segments were found; nothing was written to load.\n")
+        return 1
+
+    if report.ways_without_id and not args.allow_missing_ids:
+        csv_path.unlink()
+        sys.stderr.write(
+            "%d of %d roads came out of osmium without an OpenStreetMap id, so osm_way_id would hold "
+            "made-up numbers. Nothing was written to load.\n"
+            "The first record, to see where the id is:\n%s\n"
+            % (report.ways_without_id, report.ways, report.sample))
         return 1
 
     sql_path.write_text(
