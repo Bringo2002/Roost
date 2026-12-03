@@ -4,6 +4,7 @@ import com.roost.model.Property;
 import com.roost.model.PropertyReport;
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.testsupport.SharedPostgres;
 import com.roost.util.EmailNormalizer;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
@@ -16,9 +17,6 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -43,13 +41,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DataJpaTest(properties = "spring.sql.init.mode=never")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Testcontainers
 class PropertyReportRepositoryTest {
 
-    @Container
     @ServiceConnection
-    static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"));
+    static PostgreSQLContainer<?> postgres = SharedPostgres.container();
 
     @Autowired
     private PropertyReportRepository propertyReportRepository;
