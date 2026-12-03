@@ -54,4 +54,26 @@ class ForYouSettingsTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new ForYouSettings(1, 3, 5, 8, 14, 30, 200, 3000, 2, -0.1));
     }
+
+    @Test
+    @DisplayName("the ten-argument constructor fills in the default seen penalty and candidate limit")
+    void shortConstructorUsesDefaults() {
+        ForYouSettings s = new ForYouSettings(1, 3, 5, 8, 14, 30, 200, 3000, 2, 2.5);
+
+        assertEquals(ForYouSettings.defaults().seenPenalty(), s.seenPenalty());
+        assertEquals(ForYouSettings.defaults().candidateLimit(), s.candidateLimit());
+    }
+
+    @Test
+    @DisplayName("a seen penalty outside (0, 1] or a non-positive candidate limit is rejected")
+    void rankingLimitsAreValidated() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ForYouSettings(1, 3, 5, 8, 14, 30, 200, 3000, 2, 2.5, 0, 1000));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ForYouSettings(1, 3, 5, 8, 14, 30, 200, 3000, 2, 2.5, 1.1, 1000));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ForYouSettings(1, 3, 5, 8, 14, 30, 200, 3000, 2, 2.5, 0.3, 0));
+        // 1 means "do not demote", which is allowed.
+        assertEquals(1.0, new ForYouSettings(1, 3, 5, 8, 14, 30, 200, 3000, 2, 2.5, 1, 1000).seenPenalty());
+    }
 }
