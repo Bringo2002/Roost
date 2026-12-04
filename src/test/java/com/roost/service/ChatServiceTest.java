@@ -350,14 +350,16 @@ class ChatServiceTest {
         }
 
         @Test
-        @DisplayName("recipient can delete")
-        void recipientCanDelete() {
+        @DisplayName("recipient cannot delete → FORBIDDEN")
+        void recipientCannotDelete() {
             Message msg = existingMessage(alice, bob);
+            msg.setAttachmentStorageKey("some-key");
             when(messageRepository.findById(10L)).thenReturn(Optional.of(msg));
 
-            chatService.deleteMessage(bob, 10L);
-
-            verify(messageRepository).delete(msg);
+            ApiException ex = assertThrows(ApiException.class, () -> chatService.deleteMessage(bob, 10L));
+            assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
+            verify(messageRepository, never()).delete(any(Message.class));
+            verify(r2StorageService, never()).delete(anyString());
         }
 
         @Test

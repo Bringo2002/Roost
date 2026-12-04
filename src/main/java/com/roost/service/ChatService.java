@@ -405,7 +405,9 @@ public class ChatService {
 
     public void deleteMessage(User user, Long messageId) {
         Message message = getMessageOrThrow(messageId);
-        requireParticipant(message, user, "You can only delete messages in your conversations");
+        if (!message.getSender().getId().equals(user.getId())) {
+            throw ApiException.forbidden("You can only delete your own messages");
+        }
 
         if (message.hasAttachment()) {
             try {
