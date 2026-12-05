@@ -6,9 +6,9 @@ import com.roost.model.NotificationType;
 import com.roost.model.Property;
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.service.AdminUserService;
 import com.roost.service.FirebasePushService;
 import com.roost.service.PropertyService;
-import com.roost.repository.UserRepository;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -29,13 +29,13 @@ import java.util.Map;
 public class AdminController {
 
     private final PropertyService propertyService;
-    private final UserRepository userRepository;
+    private final AdminUserService adminUserService;
     private final FirebasePushService firebasePushService;
 
-    public AdminController(PropertyService propertyService, UserRepository userRepository,
+    public AdminController(PropertyService propertyService, AdminUserService adminUserService,
                            FirebasePushService firebasePushService) {
         this.propertyService = propertyService;
-        this.userRepository = userRepository;
+        this.adminUserService = adminUserService;
         this.firebasePushService = firebasePushService;
     }
 
@@ -140,10 +140,7 @@ public class AdminController {
         if (admin.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
         Boolean enabled = body.get("enabled");
         if (enabled == null) return ResponseEntity.badRequest().body(Map.of("error", "'enabled' field is required"));
-        User target = userRepository.findById(id)
-                .orElseThrow(() -> com.roost.exception.ApiException.notFound("User not found"));
-        target.setEnabled(enabled);
-        userRepository.save(target);
+        User target = adminUserService.setEnabled(id, enabled);
         if (!enabled) {
             firebasePushService.sendToUser(
                     target,
@@ -167,10 +164,7 @@ public class AdminController {
         if (admin.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
         Boolean locked = body.get("locked");
         if (locked == null) return ResponseEntity.badRequest().body(Map.of("error", "'locked' field is required"));
-        User target = userRepository.findById(id)
-                .orElseThrow(() -> com.roost.exception.ApiException.notFound("User not found"));
-        target.setAccountNonLocked(!locked); // locked=true means accountNonLocked=false
-        userRepository.save(target);
+        User target = adminUserService.setLocked(id, locked);
         if (locked) {
             firebasePushService.sendToUser(
                     target,
