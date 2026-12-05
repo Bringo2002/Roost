@@ -5,6 +5,7 @@ import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Role;
 import com.roost.model.User;
 import com.roost.repository.UserRepository;
+import com.roost.service.AdminUserService;
 import com.roost.service.PropertyService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +49,7 @@ class AdminControllerUserStateTest {
         userRepository = mock(UserRepository.class);
         PropertyService propertyService = mock(PropertyService.class);
 
-        AdminController controller = new AdminController(propertyService, userRepository, mock(com.roost.service.FirebasePushService.class));
+        AdminController controller = new AdminController(propertyService, new AdminUserService(userRepository), mock(com.roost.service.FirebasePushService.class));
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
