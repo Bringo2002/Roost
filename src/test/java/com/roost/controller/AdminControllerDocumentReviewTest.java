@@ -5,6 +5,7 @@ import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Property;
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.service.AdminListingService;
 import com.roost.service.AdminUserService;
 import com.roost.service.PropertyService;
 import org.junit.jupiter.api.AfterEach;
@@ -40,6 +41,7 @@ class AdminControllerDocumentReviewTest {
     private static final String DOC_URL = "https://docs.example.com/id-front.jpg";
 
     private PropertyService propertyService;
+    private AdminListingService adminListingService;
     private MockMvc mockMvc;
 
     private User adminUser;
@@ -49,7 +51,8 @@ class AdminControllerDocumentReviewTest {
     @BeforeEach
     void setUp() {
         propertyService = mock(PropertyService.class);
-        AdminController controller = new AdminController(propertyService, mock(AdminUserService.class), mock(com.roost.service.FirebasePushService.class));
+        adminListingService = mock(AdminListingService.class);
+        AdminController controller = new AdminController(propertyService, mock(AdminUserService.class), adminListingService, mock(com.roost.service.FirebasePushService.class));
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -123,13 +126,13 @@ class AdminControllerDocumentReviewTest {
     void adminAcceptsDocuments() throws Exception {
         loginAs(adminUser);
         listing.setDocumentVerified(true);
-        when(propertyService.acceptDocuments(100L)).thenReturn(listing);
+        when(adminListingService.acceptDocuments(adminUser, 100L)).thenReturn(listing);
 
         mockMvc.perform(post("/api/admin/properties/100/accept-documents"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.documentVerified").value(true));
 
-        verify(propertyService).acceptDocuments(100L);
+        verify(adminListingService).acceptDocuments(adminUser, 100L);
     }
 
     @Test
@@ -140,7 +143,7 @@ class AdminControllerDocumentReviewTest {
         mockMvc.perform(post("/api/admin/properties/100/accept-documents"))
                 .andExpect(status().isForbidden());
 
-        verify(propertyService, never()).acceptDocuments(100L);
+        verify(adminListingService, never()).acceptDocuments(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(100L));
     }
 
     @Test
@@ -149,14 +152,14 @@ class AdminControllerDocumentReviewTest {
         mockMvc.perform(post("/api/admin/properties/100/accept-documents"))
                 .andExpect(status().isUnauthorized());
 
-        verify(propertyService, never()).acceptDocuments(100L);
+        verify(adminListingService, never()).acceptDocuments(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(100L));
     }
 
     @Test
     @DisplayName("POST /accept-documents surfaces the service's 400 when the listing has no documents")
     void acceptWithoutDocumentsIsBadRequest() throws Exception {
         loginAs(adminUser);
-        when(propertyService.acceptDocuments(7L))
+        when(adminListingService.acceptDocuments(adminUser, 7L))
                 .thenThrow(ApiException.badRequest("This listing has no documents to accept."));
 
         mockMvc.perform(post("/api/admin/properties/7/accept-documents"))
