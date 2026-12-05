@@ -6,6 +6,7 @@ import com.roost.model.NotificationType;
 import com.roost.model.Property;
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.service.AdminListingService;
 import com.roost.service.AdminUserService;
 import com.roost.service.FirebasePushService;
 import com.roost.service.PropertyService;
@@ -30,12 +31,15 @@ public class AdminController {
 
     private final PropertyService propertyService;
     private final AdminUserService adminUserService;
+    private final AdminListingService adminListingService;
     private final FirebasePushService firebasePushService;
 
     public AdminController(PropertyService propertyService, AdminUserService adminUserService,
+                           AdminListingService adminListingService,
                            FirebasePushService firebasePushService) {
         this.propertyService = propertyService;
         this.adminUserService = adminUserService;
+        this.adminListingService = adminListingService;
         this.firebasePushService = firebasePushService;
     }
 
@@ -57,7 +61,7 @@ public class AdminController {
     public ResponseEntity<?> acceptDocuments(@PathVariable Long id, @AuthenticationPrincipal User user) {
         if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         if (user.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
-        Property updated = propertyService.acceptDocuments(id);
+        Property updated = adminListingService.acceptDocuments(user, id);
         return ResponseEntity.ok(PropertyResponseDto.forAdmin(updated));
     }
 
@@ -65,7 +69,7 @@ public class AdminController {
     public ResponseEntity<?> approvePhotos(@PathVariable Long id, @AuthenticationPrincipal User user) {
         if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         if (user.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
-        Property updated = propertyService.approvePhotos(id);
+        Property updated = adminListingService.approvePhotos(user, id);
         return ResponseEntity.ok(PropertyResponseDto.forAdmin(updated));
     }
 
@@ -76,7 +80,7 @@ public class AdminController {
         if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         if (user.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
         String reason = body != null ? body.get("reason") : null;
-        Property updated = propertyService.rejectPhotos(id, reason);
+        Property updated = adminListingService.rejectPhotos(user, id, reason);
         return ResponseEntity.ok(PropertyResponseDto.forAdmin(updated));
     }
 
@@ -100,7 +104,7 @@ public class AdminController {
     public ResponseEntity<?> hideListing(@PathVariable Long id, @AuthenticationPrincipal User user) {
         if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         if (user.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
-        return ResponseEntity.ok(PropertyResponseDto.from(propertyService.hideListing(id)));
+        return ResponseEntity.ok(PropertyResponseDto.from(adminListingService.hideListing(user, id)));
     }
 
     /** Admin reviewed the reports and decided no action is needed --
@@ -110,7 +114,7 @@ public class AdminController {
     public ResponseEntity<?> dismissReports(@PathVariable Long id, @AuthenticationPrincipal User user) {
         if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         if (user.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
-        return ResponseEntity.ok(PropertyResponseDto.from(propertyService.dismissReports(id)));
+        return ResponseEntity.ok(PropertyResponseDto.from(adminListingService.dismissReports(user, id)));
     }
 
     /** Admin decision on a flagged listing: restore=true republishes it
@@ -124,7 +128,7 @@ public class AdminController {
         if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         if (user.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
         boolean restore = Boolean.TRUE.equals(body.get("restore"));
-        Property updated = propertyService.resolveReportedListing(id, restore);
+        Property updated = adminListingService.resolveReportedListing(user, id, restore);
         return ResponseEntity.ok(PropertyResponseDto.from(updated));
     }
 
