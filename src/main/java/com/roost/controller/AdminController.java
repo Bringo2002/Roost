@@ -140,7 +140,7 @@ public class AdminController {
         if (admin.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
         Boolean enabled = body.get("enabled");
         if (enabled == null) return ResponseEntity.badRequest().body(Map.of("error", "'enabled' field is required"));
-        User target = adminUserService.setEnabled(id, enabled);
+        User target = adminUserService.setEnabled(admin, id, enabled);
         if (!enabled) {
             firebasePushService.sendToUser(
                     target,
@@ -164,7 +164,7 @@ public class AdminController {
         if (admin.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
         Boolean locked = body.get("locked");
         if (locked == null) return ResponseEntity.badRequest().body(Map.of("error", "'locked' field is required"));
-        User target = adminUserService.setLocked(id, locked);
+        User target = adminUserService.setLocked(admin, id, locked);
         if (locked) {
             firebasePushService.sendToUser(
                     target,
