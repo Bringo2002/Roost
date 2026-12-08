@@ -258,6 +258,9 @@ public class NominatimGeocoder implements Geocoder, PlaceFinder {
         for (String fragment : searchFragments(kind)) {
             URI uri = buildPlaceUri(fragment, lat, lng, radiusMeters);
             for (FoundPlace place : parsePlaces(getBody(uri))) {
+                if (!kind.accepts(place.osmKey(), place.osmValue())) {
+                    continue; // matched by name only, for example an area called "Supermarket Plaza"
+                }
                 String id = String.format(Locale.ROOT, "%s|%.4f,%.4f",
                         place.name().toLowerCase(Locale.ROOT), place.latitude(), place.longitude());
                 unique.putIfAbsent(id, place);
@@ -275,6 +278,9 @@ public class NominatimGeocoder implements Geocoder, PlaceFinder {
         return switch (kind) {
             case HOSPITAL -> List.of("amenity=hospital");
             case MALL -> List.of("q=mall", "q=shopping+centre");
+            case SUPERMARKET -> List.of("q=supermarket");
+            case PHARMACY -> List.of("q=pharmacy");
+            case SCHOOL -> List.of("q=school");
         };
     }
 
@@ -343,7 +349,8 @@ public class NominatimGeocoder implements Geocoder, PlaceFinder {
             readable++;
             String name = placeName(node);
             if (!name.isEmpty()) {
-                places.add(new FoundPlace(name, lat, lon));
+                places.add(new FoundPlace(name, lat, lon,
+                        node.path("category").asText(null), node.path("type").asText(null)));
             }
         }
         if (root.size() > 0 && readable == 0) {
