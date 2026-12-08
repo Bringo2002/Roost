@@ -12,7 +12,33 @@ public interface PlaceFinder {
     /** The kinds of place that can be searched for. */
     enum PlaceKind {
         HOSPITAL,
-        MALL
+        MALL,
+        SUPERMARKET,
+        PHARMACY,
+        SCHOOL;
+
+        /**
+         * Whether a map feature carrying this tag is really this kind of
+         * place. Searches also match names, so without this check an area
+         * called "Supermarket Plaza" (a commercial zone, not a shop) would be
+         * taken for a supermarket.
+         *
+         * @param key   the map tag's key, for example {@code shop}
+         * @param value the tag's value, for example {@code supermarket}
+         */
+        public boolean accepts(String key, String value) {
+            if (key == null || value == null) {
+                return false;
+            }
+            return switch (this) {
+                case HOSPITAL -> key.equals("amenity") && value.equals("hospital");
+                case MALL -> (key.equals("shop") && value.equals("mall"))
+                        || (key.equals("amenity") && value.equals("marketplace"));
+                case SUPERMARKET -> key.equals("shop") && value.equals("supermarket");
+                case PHARMACY -> key.equals("amenity") && value.equals("pharmacy");
+                case SCHOOL -> key.equals("amenity") && value.equals("school");
+            };
+        }
     }
 
     /**
@@ -21,8 +47,15 @@ public interface PlaceFinder {
      * @param name      the place's name
      * @param latitude  where it is
      * @param longitude where it is
+     * @param osmKey    the map tag's key (for example {@code shop}), or null when not known
+     * @param osmValue  the map tag's value (for example {@code supermarket}), or null when not known
      */
-    record FoundPlace(String name, double latitude, double longitude) {
+    record FoundPlace(String name, double latitude, double longitude, String osmKey, String osmValue) {
+
+        /** A place whose map tag is not known. */
+        public FoundPlace(String name, double latitude, double longitude) {
+            this(name, latitude, longitude, null, null);
+        }
     }
 
     /**

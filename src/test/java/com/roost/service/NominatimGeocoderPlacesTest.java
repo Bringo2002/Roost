@@ -142,7 +142,7 @@ class NominatimGeocoderPlacesTest {
     @DisplayName("a result with no name takes the first part of its display name")
     void unnamedResultUsesTheDisplayName() throws Exception {
         respond(200, """
-                [{"lat":"-1.25","lon":"36.83","display_name":"Ola Plaza, Thika Road, Nairobi, Kenya"}]""");
+                [{"lat":"-1.25","lon":"36.83","category":"shop","type":"mall","display_name":"Ola Plaza, Thika Road, Nairobi, Kenya"}]""");
         respond(200, "[]"); // malls are searched by two terms, so there is a second request
 
         List<FoundPlace> places = geocoder.findNear(PlaceKind.MALL, LAT, LNG, 3_000);
@@ -155,11 +155,59 @@ class NominatimGeocoderPlacesTest {
     void nameslessResultIsSkipped() throws Exception {
         respond(200, """
                 [{"lat":"-1.25","lon":"36.83","name":"","display_name":""},
-                 {"lat":"-1.26","lon":"36.84","name":"Real Hospital"}]""");
+                 {"lat":"-1.26","lon":"36.84","category":"amenity","type":"hospital","name":"Real Hospital"}]""");
 
         List<FoundPlace> places = geocoder.findNear(PlaceKind.HOSPITAL, LAT, LNG, 3_000);
 
         assertEquals(List.of("Real Hospital"), places.stream().map(FoundPlace::name).toList());
+    }
+
+    @Test
+    @DisplayName("supermarkets are searched by name, and only places tagged as supermarkets are kept")
+    void keepsOnlyPlacesTaggedAsSupermarkets() throws Exception {
+        // Names and tags are from a real Nominatim answer for the Utawala area; the coordinates are placeholders.
+        respond(200, """
+                [{"lat":"-1.2540","lon":"36.8350","category":"shop","type":"supermarket","name":"Quickmart Utawala"},
+                 {"lat":"-1.2541","lon":"36.8351","category":"landuse","type":"commercial","name":"Magunas supermarket"},
+                 {"lat":"-1.2542","lon":"36.8352","category":"shop","type":"supermarket","name":"Magunas Utawala"},
+                 {"lat":"-1.2543","lon":"36.8353","name":"Untagged Place"}]""");
+
+        List<FoundPlace> places = geocoder.findNear(PlaceKind.SUPERMARKET, LAT, LNG, 2_000);
+
+        assertEquals(1, requested.size());
+        assertTrue(requested.get(0).getRawQuery().contains("q=supermarket"));
+        assertEquals(List.of("Quickmart Utawala", "Magunas Utawala"),
+                places.stream().map(FoundPlace::name).toList());
+        assertEquals("shop", places.get(0).osmKey());
+        assertEquals("supermarket", places.get(0).osmValue());
+    }
+
+    @Test
+    @DisplayName("pharmacies and schools are searched by name and kept only when tagged as such")
+    void searchesPharmaciesAndSchools() throws Exception {
+        respond(200, """
+                [{"lat":"-1.25","lon":"36.83","category":"amenity","type":"pharmacy","name":"Cantons Chemist"},
+                 {"lat":"-1.26","lon":"36.84","category":"shop","type":"chemist","name":"A Chemist Shop"}]""");
+        respond(200, """
+                [{"lat":"-1.25","lon":"36.83","category":"amenity","type":"school","name":"Primary School"},
+                 {"lat":"-1.26","lon":"36.84","category":"amenity","type":"kindergarten","name":"Little Ones"}]""");
+
+        List<FoundPlace> pharmacies = geocoder.findNear(PlaceKind.PHARMACY, LAT, LNG, 2_000);
+        List<FoundPlace> schools = geocoder.findNear(PlaceKind.SCHOOL, LAT, LNG, 2_000);
+
+        assertTrue(requested.get(0).getRawQuery().contains("q=pharmacy"));
+        assertTrue(requested.get(1).getRawQuery().contains("q=school"));
+        assertEquals(List.of("Cantons Chemist"), pharmacies.stream().map(FoundPlace::name).toList());
+        assertEquals(List.of("Primary School"), schools.stream().map(FoundPlace::name).toList());
+    }
+
+    @Test
+    @DisplayName("a result with no map tag is dropped, which is not the same as the lookup failing")
+    void aResultWithNoTagIsDropped() throws Exception {
+        respond(200, """
+                [{"lat":"-1.25","lon":"36.83","name":"Mystery"}]""");
+
+        assertEquals(List.of(), geocoder.findNear(PlaceKind.HOSPITAL, LAT, LNG, 3_000));
     }
 
     @Test

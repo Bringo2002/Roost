@@ -32,9 +32,29 @@ class NominatimFacilitySourceTest {
     private static final FoundPlace DARUL_SALAM = new FoundPlace("Darul Salam Shopping Centre", -1.2755994, 36.8488469); // 2853 m
     private static final FoundPlace KEEKOROK = new FoundPlace("Keekorok Shopping Mall", -1.2808735, 36.8240287); // 3228 m
 
+    // Illustrative places: the names are generic and the coordinates are made up, placed at known
+    // distances from the origin so the tests can check the maths.
+    private static final FoundPlace SUPERMARKET_NEAR = new FoundPlace("Sample Supermarket", -1.2585, 36.8350); // 500 m
+    private static final FoundPlace SUPERMARKET_FAR = new FoundPlace("Far Supermarket", -1.2630, 36.8350); // 1001 m
+    private static final FoundPlace PHARMACY = new FoundPlace("Sample Chemist", -1.2540, 36.8400); // 556 m
+    private static final FoundPlace SCHOOL = new FoundPlace("Sample Primary School", -1.2711, 36.8350); // 1901 m
+    private static final FoundPlace TWO_AND_A_HALF_KM = new FoundPlace("Distant Place", -1.2764832, 36.8350); // 2500 m
+
+    /** Hospitals and malls as given; supermarkets, pharmacies and schools as given; nothing else. */
+    private static NominatimFacilitySource source(List<FoundPlace> hospitals, List<FoundPlace> malls,
+                                                  List<FoundPlace> supermarkets, List<FoundPlace> pharmacies,
+                                                  List<FoundPlace> schools) {
+        return new NominatimFacilitySource((kind, lat, lng, radius) -> switch (kind) {
+            case HOSPITAL -> hospitals;
+            case MALL -> malls;
+            case SUPERMARKET -> supermarkets;
+            case PHARMACY -> pharmacies;
+            case SCHOOL -> schools;
+        });
+    }
+
     private static NominatimFacilitySource source(List<FoundPlace> hospitals, List<FoundPlace> malls) {
-        return new NominatimFacilitySource((kind, lat, lng, radius) ->
-                kind == PlaceKind.HOSPITAL ? hospitals : malls);
+        return source(hospitals, malls, List.of(), List.of(), List.of());
     }
 
     @Test
@@ -53,6 +73,33 @@ class NominatimFacilitySourceTest {
         assertEquals("Darul Salam Shopping Centre", facilities.get(1).name());
         assertEquals("mall", facilities.get(1).category());
         assertEquals(2852.7, facilities.get(1).distanceMeters(), 1.0);
+    }
+
+    @Test
+    @DisplayName("also returns the nearest supermarket, pharmacy and school, all nearest first")
+    void returnsEveryKindNearestFirst() {
+        var result = source(List.of(PEDIATRICS), List.of(DARUL_SALAM),
+                List.of(SUPERMARKET_FAR, SUPERMARKET_NEAR), List.of(PHARMACY), List.of(SCHOOL))
+                .lookup(LAT, LNG);
+
+        List<Facility> facilities = result.orElseThrow();
+        assertEquals(List.of("hospital", "supermarket", "pharmacy", "school", "mall"),
+                facilities.stream().map(Facility::category).toList());
+        assertEquals("Sample Supermarket", facilities.get(1).name());
+        assertEquals(500.4, facilities.get(1).distanceMeters(), 1.0);
+        assertEquals(555.8, facilities.get(2).distanceMeters(), 1.0);
+        assertEquals(1901.4, facilities.get(3).distanceMeters(), 1.0);
+    }
+
+    @Test
+    @DisplayName("an everyday place has a shorter reach (2 km) than a mall or hospital (3 km)")
+    void everydayPlacesHaveAShorterReach() {
+        var result = source(List.of(TWO_AND_A_HALF_KM), List.of(TWO_AND_A_HALF_KM),
+                List.of(TWO_AND_A_HALF_KM), List.of(TWO_AND_A_HALF_KM), List.of(TWO_AND_A_HALF_KM))
+                .lookup(LAT, LNG);
+
+        assertEquals(List.of("hospital", "mall"),
+                result.orElseThrow().stream().map(Facility::category).sorted().toList());
     }
 
     @Test
@@ -110,8 +157,21 @@ class NominatimFacilitySourceTest {
     }
 
     @Test
-    @DisplayName("searches both kinds around the listing, within 3 km")
-    void searchesBothKindsAroundTheListing() {
+    @DisplayName("a failed supermarket search gives no answer at all")
+    void failedSupermarketSearchGivesNoAnswer() {
+        var source = new NominatimFacilitySource((kind, lat, lng, radius) -> {
+            if (kind == PlaceKind.SUPERMARKET) {
+                throw new GeocodingUnavailableException("Nominatim answered HTTP 502");
+            }
+            return List.of(GERTRUDES);
+        });
+
+        assertEquals(Optional.empty(), source.lookup(LAT, LNG));
+    }
+
+    @Test
+    @DisplayName("searches every kind around the listing, with each kind's own reach")
+    void searchesEveryKindAroundTheListing() {
         List<String> calls = new ArrayList<>();
         var source = new NominatimFacilitySource((kind, lat, lng, radius) -> {
             calls.add(kind + "@" + lat + "," + lng + "/" + radius);
@@ -120,7 +180,10 @@ class NominatimFacilitySourceTest {
 
         source.lookup(LAT, LNG);
 
-        assertEquals(List.of("MALL@" + LAT + "," + LNG + "/3000", "HOSPITAL@" + LAT + "," + LNG + "/3000"), calls);
-        assertTrue(NominatimFacilitySource.SEARCH_RADIUS_METERS == 3_000);
+        String at = "@" + LAT + "," + LNG + "/";
+        assertEquals(List.of("MALL" + at + "3000", "HOSPITAL" + at + "3000", "SUPERMARKET" + at + "2000",
+                "PHARMACY" + at + "2000", "SCHOOL" + at + "2000"), calls);
+        assertTrue(NominatimFacilitySource.FAR_RADIUS_METERS == 3_000);
+        assertTrue(NominatimFacilitySource.NEAR_RADIUS_METERS == 2_000);
     }
 }
