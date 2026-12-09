@@ -11,6 +11,7 @@ import com.roost.model.User;
 import com.roost.model.Role;
 import com.roost.repository.MediaHashRepository;
 import com.roost.service.GpsReading;
+import com.roost.service.MediaUploadPolicy;
 import com.roost.service.PropertyService;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.RentEstimateService;
@@ -461,9 +462,14 @@ public class PropertyController {
      * <pre>{@code
      *   {
      *     "type": "photo" | "video",
+     *     "contentType": "<optional; video/mp4 (default) or video/quicktime for videos>",
      *     "contentHash": "<optional SHA-256 hex of file bytes>"
      *   }
      * }</pre>
+     *
+     * <p>The URL is signed for the given {@code contentType}, and the client must
+     * send the same {@code Content-Type} header on the PUT (see
+     * {@link MediaUploadPolicy}).
      *
      * <p>If {@code contentHash} is provided and matches an existing upload,
      * the response short-circuits with {@code {"existing": true, "publicUrl": "..."}}.
@@ -493,24 +499,11 @@ public class PropertyController {
         }
 
         String type = payload.get("type");
-        if (type == null || (!"photo".equals(type) && !"video".equals(type))) {
-            return ResponseEntity.badRequest()
-                    .body(Map.of("error", "type must be \"photo\" or \"video\""));
-        }
-
-        // Photo: JPEG, short TTL since photos are small.
-        // Video: MP4, long TTL since videos can be hundreds of MB.
-        String contentType;
-        String extension;
-        int ttlMinutes;
-        if ("photo".equals(type)) {
-            contentType = "image/jpeg";
-            extension = ".jpg";
-            ttlMinutes = 15;
-        } else {
-            contentType = "video/mp4";
-            extension = ".mp4";
-            ttlMinutes = 60;
+        MediaUploadPolicy.UploadSpec spec;
+        try {
+            spec = MediaUploadPolicy.check(type, payload.get("contentType"));
+        } catch (MediaUploadPolicy.Rejection e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
 
         // ── Dedup check: short-circuit if the same content was already uploaded ──
@@ -529,10 +522,11 @@ public class PropertyController {
 
         try {
             R2StorageService.PresignedUpload presign =
-                    r2StorageService.generatePresignedPut("properties/", contentType, extension, ttlMinutes);
+                    r2StorageService.generatePresignedPut(
+                            "properties/", spec.contentType(), spec.extension(), spec.ttlMinutes());
 
             log.info(String.format("Presigned %s upload for user %s: key=%s ttl=%dm",
-                    type, user.getUsername(), presign.key(), ttlMinutes));
+                    type, user.getUsername(), presign.key(), spec.ttlMinutes()));
 
             Map<String, Object> response = new HashMap<>();
             response.put("existing", false);
