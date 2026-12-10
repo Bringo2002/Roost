@@ -59,7 +59,7 @@ class R2StorageServicePresignTest {
 
             IllegalStateException ex = assertThrows(
                     IllegalStateException.class,
-                    () -> service.generatePresignedPut("properties/", "image/jpeg", ".jpg", 15)
+                    () -> service.generatePresignedPut("properties/", "image/jpeg", ".jpg", 15, 1024)
             );
 
             String message = ex.getMessage();
@@ -75,7 +75,7 @@ class R2StorageServicePresignTest {
 
             IllegalStateException ex = assertThrows(
                     IllegalStateException.class,
-                    () -> service.generatePresignedPut("properties/", "image/jpeg", ".jpg", 15)
+                    () -> service.generatePresignedPut("properties/", "image/jpeg", ".jpg", 15, 1024)
             );
 
             assertTrue(ex.getMessage().contains("R2_PUBLIC_BASE_URL")

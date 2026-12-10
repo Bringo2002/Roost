@@ -59,9 +59,9 @@ public class PropertyController {
     private static final int MAX_PHOTO_BYTES = 8 * 1024 * 1024; // 8 MB
 
     /** Raised from 60 MB to 500 MB for backward compat with any client still
-     *  using the legacy {@code /upload-video} endpoint. The presigned upload
-     *  path has no server-side size limit since bytes never touch this server. */
-    private static final long MAX_VIDEO_BYTES = 500L * 1024 * 1024; // 500 MB
+     *  using the legacy {@code /upload-video} endpoint. Presigned uploads are
+     *  capped at the same size by {@link MediaUploadPolicy}. */
+    private static final long MAX_VIDEO_BYTES = MediaUploadPolicy.MAX_VIDEO_BYTES;
 
     public PropertyController(PropertyService propertyService, PropertyRiskService propertyRiskService,
                                RentEstimateService rentEstimateService, RateLimiterService rateLimiterService,
@@ -466,14 +466,16 @@ public class PropertyController {
      * <pre>{@code
      *   {
      *     "type": "photo" | "video",
+     *     "sizeBytes": "<file length in bytes; required, capped per type>",
      *     "contentType": "<optional; video/mp4 (default) or video/quicktime for videos>",
      *     "contentHash": "<optional SHA-256 hex of file bytes>"
      *   }
      * }</pre>
      *
-     * <p>The URL is signed for the given {@code contentType}, and the client must
-     * send the same {@code Content-Type} header on the PUT (see
-     * {@link MediaUploadPolicy}).
+     * <p>The URL is signed for exactly {@code sizeBytes} and the content type, so
+     * the client must PUT a body of that length with the same {@code Content-Type}
+     * header, and the bucket rejects anything else. Answers 413 when the file is
+     * over the limit for its type (see {@link MediaUploadPolicy}).
      *
      * <p>If {@code contentHash} is provided and matches an existing upload,
      * the response short-circuits with {@code {"existing": true, "publicUrl": "..."}}.
@@ -505,9 +507,9 @@ public class PropertyController {
         String type = payload.get("type");
         MediaUploadPolicy.UploadSpec spec;
         try {
-            spec = MediaUploadPolicy.check(type, payload.get("contentType"));
+            spec = MediaUploadPolicy.check(type, payload.get("sizeBytes"), payload.get("contentType"));
         } catch (MediaUploadPolicy.Rejection e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.status(e.status()).body(Map.of("error", e.getMessage()));
         }
 
         // ── Dedup check: short-circuit if the same content was already uploaded ──
@@ -527,10 +529,10 @@ public class PropertyController {
         try {
             R2StorageService.PresignedUpload presign =
                     r2StorageService.generatePresignedPut(
-                            "properties/", spec.contentType(), spec.extension(), spec.ttlMinutes());
+                            "properties/", spec.contentType(), spec.extension(), spec.ttlMinutes(), spec.sizeBytes());
 
-            log.info(String.format("Presigned %s upload for user %s: key=%s ttl=%dm",
-                    type, user.getUsername(), presign.key(), spec.ttlMinutes()));
+            log.info(String.format("Presigned %s upload for user %s: key=%s size=%d ttl=%dm",
+                    type, user.getUsername(), presign.key(), spec.sizeBytes(), spec.ttlMinutes()));
 
             Map<String, Object> response = new HashMap<>();
             response.put("existing", false);

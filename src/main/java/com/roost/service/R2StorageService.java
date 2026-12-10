@@ -185,7 +185,8 @@ public class R2StorageService {
      * succeeds.
      *
      * <p>The client <em>must</em> send a {@code Content-Type: <contentType>} header
-     * matching the value embedded in the presigned URL signature. A mismatch causes
+     * matching the value embedded in the presigned URL signature, and a
+     * {@code Content-Length} equal to {@code contentLength}. A mismatch causes
      * S3/R2 to reject the request with HTTP 403.
      *
      * @param keyPrefix   Object key prefix, e.g. {@code "properties/"}.
@@ -193,17 +194,21 @@ public class R2StorageService {
      * @param extension   File extension including dot, e.g. {@code ".jpg"} or {@code ".mp4"}.
      * @param ttlMinutes  Validity window for the presigned URL. Use 15 for photos
      *                    and 60 for large videos to allow enough upload time.
+     * @param contentLength Exact size of the upload in bytes. It is signed into the
+     *                    URL, so a PUT with any other {@code Content-Length} is
+     *                    rejected: this is what bounds an upload this server never sees.
      * @return {@link PresignedUpload} containing the upload URL, public URL, and key.
      * @throws IllegalStateException if S3/R2 is not fully configured.
      */
     public PresignedUpload generatePresignedPut(
-            String keyPrefix, String contentType, String extension, int ttlMinutes) {
+            String keyPrefix, String contentType, String extension, int ttlMinutes, long contentLength) {
         requirePublicConfigured();
         String key = keyPrefix + UUID.randomUUID() + extension;
         PutObjectRequest objectRequest = PutObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
                 .contentType(contentType)
+                .contentLength(contentLength)
                 .build();
         PresignedPutObjectRequest presignedRequest = s3Presigner.presignPutObject(
                 r -> r.signatureDuration(Duration.ofMinutes(ttlMinutes))
