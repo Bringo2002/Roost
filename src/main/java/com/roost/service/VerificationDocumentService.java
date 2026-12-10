@@ -47,19 +47,22 @@ public class VerificationDocumentService {
     private final UserRepository users;
     private final RateLimiterService rateLimiter;
     private final FirebasePushService firebasePushService;
+    private final AdminAuditService adminAuditService;
 
     public VerificationDocumentService(PrivateDocumentStorage storage,
                                        VerificationDocumentRepository documents,
                                        VerificationAuditEventRepository auditEvents,
                                        UserRepository users,
                                        RateLimiterService rateLimiter,
-                                       FirebasePushService firebasePushService) {
+                                       FirebasePushService firebasePushService,
+                                       AdminAuditService adminAuditService) {
         this.storage = storage;
         this.documents = documents;
         this.auditEvents = auditEvents;
         this.users = users;
         this.rateLimiter = rateLimiter;
         this.firebasePushService = firebasePushService;
+        this.adminAuditService = adminAuditService;
     }
 
     /**
@@ -224,6 +227,10 @@ public class VerificationDocumentService {
      * overturn that decision, so the reviewer has to reject again or wait for
      * the replacement.
      *
+     * <p>The decision is also recorded in the admin audit log, in the same
+     * transaction and before the lister is notified: if the entry cannot be
+     * written, the decision rolls back and no notification is sent.
+     *
      * @param reviewer the admin deciding
      * @param userId the lister whose documents are reviewed
      * @throws ApiException 403 for your own documents, 404 if no such user, 409 if the lister is
@@ -233,6 +240,7 @@ public class VerificationDocumentService {
     @Transactional
     public void acceptIdentity(User reviewer, Long userId) {
         User owner = pendingOwner(reviewer, userId);
+        IdentityStatus before = owner.getIdentityStatus();
         List<VerificationDocument> active = listIdentityDocuments(owner.getId());
         if (!isComplete(active)) {
             throw ApiException.conflict("The documents on file are not a complete set.");
@@ -252,6 +260,8 @@ public class VerificationDocumentService {
         }
         owner.setIdentityStatus(IdentityStatus.VERIFIED);
         users.save(owner);
+        adminAuditService.record(reviewer, AdminAction.IDENTITY_ACCEPTED, userId, null,
+                identityState(before), identityState(IdentityStatus.VERIFIED));
         firebasePushService.sendToUser(
                 owner,
                 "Identity verified",
@@ -262,7 +272,8 @@ public class VerificationDocumentService {
 
     /**
      * Rejects a lister's submitted identity documents, with a reason the
-     * lister will see. The lister can then submit new ones.
+     * lister will see. The lister can then submit new ones. Recorded in the admin
+     * audit log like an acceptance, with the same guarantee.
      *
      * @param reviewer the admin deciding
      * @param userId the lister whose documents are reviewed
@@ -280,6 +291,7 @@ public class VerificationDocumentService {
             throw ApiException.badRequest("The reason is too long. The limit is " + MAX_REJECT_REASON + " characters.");
         }
         User owner = pendingOwner(reviewer, userId);
+        IdentityStatus before = owner.getIdentityStatus();
         LocalDateTime now = LocalDateTime.now();
         for (VerificationDocument document : listIdentityDocuments(owner.getId())) {
             if (document.getStatus() != VerificationDocument.Status.SUBMITTED) {
@@ -295,12 +307,18 @@ public class VerificationDocumentService {
         }
         owner.setIdentityStatus(IdentityStatus.REJECTED);
         users.save(owner);
+        adminAuditService.record(reviewer, AdminAction.IDENTITY_REJECTED, userId, cleaned,
+                identityState(before), identityState(IdentityStatus.REJECTED));
         firebasePushService.sendToUser(
                 owner,
                 "Quick update on your documents",
                 "We reviewed your identity documents but weren't able to verify them — " + cleaned + ". You can submit new ones anytime and we'll take another look right away.",
                 Map.of("type", NotificationType.IDENTITY_REJECTED.key())
         );
+    }
+
+    private static Map<String, String> identityState(IdentityStatus status) {
+        return Map.of("identityStatus", status.name());
     }
 
     /** The lister under review, checked to be someone else and still waiting. */

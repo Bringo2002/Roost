@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -27,10 +28,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** The reviewer's side of identity verification: view a file, accept, reject. */
@@ -43,6 +48,8 @@ class VerificationDocumentReviewTest {
     private VerificationDocumentRepository documents;
     private VerificationAuditEventRepository auditEvents;
     private UserRepository users;
+    private AdminAuditService adminAudit;
+    private FirebasePushService push;
     private VerificationDocumentService service;
     private User admin;
     private User lister;
@@ -53,7 +60,9 @@ class VerificationDocumentReviewTest {
         documents = mock(VerificationDocumentRepository.class);
         auditEvents = mock(VerificationAuditEventRepository.class);
         users = mock(UserRepository.class);
-        service = new VerificationDocumentService(storage, documents, auditEvents, users, mock(RateLimiterService.class), mock(FirebasePushService.class));
+        adminAudit = mock(AdminAuditService.class);
+        push = mock(FirebasePushService.class);
+        service = new VerificationDocumentService(storage, documents, auditEvents, users, mock(RateLimiterService.class), push, adminAudit);
 
         admin = new User();
         admin.setId(99L);
@@ -292,5 +301,64 @@ class VerificationDocumentReviewTest {
         when(users.findByIdentityStatusOrderByIdAsc(IdentityStatus.PENDING)).thenReturn(pending);
 
         assertSame(pending, service.listPendingIdentities());
+    }
+
+    // ── the admin audit log ──────────────────────────────────────────────
+
+    private void aCompleteSetIsOnFile() {
+        onFile(doc(VerificationDocument.DocType.NATIONAL_ID_FRONT, VerificationDocument.Status.SUBMITTED),
+                doc(VerificationDocument.DocType.NATIONAL_ID_BACK, VerificationDocument.Status.SUBMITTED));
+    }
+
+    @Test
+    @DisplayName("accepting records IDENTITY_ACCEPTED against the lister, with the status before and after")
+    void acceptIsRecordedInTheAdminLog() {
+        aCompleteSetIsOnFile();
+
+        service.acceptIdentity(admin, 7L);
+
+        verify(adminAudit).record(eq(admin), eq(AdminAction.IDENTITY_ACCEPTED), eq(7L), isNull(),
+                eq(Map.of("identityStatus", "PENDING")), eq(Map.of("identityStatus", "VERIFIED")));
+    }
+
+    @Test
+    @DisplayName("rejecting records IDENTITY_REJECTED with the trimmed reason and the status before and after")
+    void rejectIsRecordedInTheAdminLog() {
+        onFile(doc(VerificationDocument.DocType.NATIONAL_ID_FRONT, VerificationDocument.Status.SUBMITTED));
+
+        service.rejectIdentity(admin, 7L, "  Photo is blurry  ");
+
+        verify(adminAudit).record(eq(admin), eq(AdminAction.IDENTITY_REJECTED), eq(7L), eq("Photo is blurry"),
+                eq(Map.of("identityStatus", "PENDING")), eq(Map.of("identityStatus", "REJECTED")));
+    }
+
+    @Test
+    @DisplayName("a refused accept or reject records nothing in the admin log")
+    void refusedDecisionsAreNotRecorded() {
+        lister.setIdentityStatus(IdentityStatus.VERIFIED);
+        assertStatus(HttpStatus.CONFLICT, () -> service.acceptIdentity(admin, 7L));
+
+        lister.setIdentityStatus(IdentityStatus.PENDING);
+        assertStatus(HttpStatus.BAD_REQUEST, () -> service.rejectIdentity(admin, 7L, "   "));
+        assertStatus(HttpStatus.FORBIDDEN, () -> service.acceptIdentity(lister, 7L));
+
+        verifyNoInteractions(adminAudit);
+    }
+
+    @Test
+    @DisplayName("if the admin log entry fails, the decision fails with it and the lister is not notified")
+    void aFailedEntryStopsTheDecisionAndTheNotification() {
+        doThrow(new IllegalStateException("audit down"))
+                .when(adminAudit).record(any(), any(), any(), any(), any(), any());
+
+        aCompleteSetIsOnFile();
+        assertThrows(IllegalStateException.class, () -> service.acceptIdentity(admin, 7L));
+
+        // The mocked repositories do not roll back, so put the lister back to waiting by hand.
+        lister.setIdentityStatus(IdentityStatus.PENDING);
+        onFile(doc(VerificationDocument.DocType.NATIONAL_ID_FRONT, VerificationDocument.Status.SUBMITTED));
+        assertThrows(IllegalStateException.class, () -> service.rejectIdentity(admin, 7L, "Photo is blurry"));
+
+        verifyNoInteractions(push);
     }
 }
