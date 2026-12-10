@@ -55,7 +55,7 @@ class R2StorageServiceCredentialsTest {
     }
 
     private static String presignedUrl(R2StorageService service) {
-        return service.generatePresignedPut("properties/", "image/jpeg", ".jpg", 15).uploadUrl();
+        return service.generatePresignedPut("properties/", "image/jpeg", ".jpg", 15, 1024).uploadUrl();
     }
 
     @Test
