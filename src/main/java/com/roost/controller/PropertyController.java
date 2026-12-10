@@ -10,6 +10,7 @@ import com.roost.model.PropertyReport;
 import com.roost.model.User;
 import com.roost.model.Role;
 import com.roost.repository.MediaHashRepository;
+import com.roost.service.AdminListingService;
 import com.roost.service.GpsReading;
 import com.roost.service.MediaUploadPolicy;
 import com.roost.service.PropertyService;
@@ -44,6 +45,7 @@ public class PropertyController {
     private final PropertyRiskService propertyRiskService;
     private final RentEstimateService rentEstimateService;
     private final RateLimiterService rateLimiterService;
+    private final AdminListingService adminListingService;
 
     @org.springframework.beans.factory.annotation.Autowired
     private R2StorageService r2StorageService;
@@ -62,11 +64,13 @@ public class PropertyController {
     private static final long MAX_VIDEO_BYTES = 500L * 1024 * 1024; // 500 MB
 
     public PropertyController(PropertyService propertyService, PropertyRiskService propertyRiskService,
-                               RentEstimateService rentEstimateService, RateLimiterService rateLimiterService) {
+                               RentEstimateService rentEstimateService, RateLimiterService rateLimiterService,
+                               AdminListingService adminListingService) {
         this.propertyService = propertyService;
         this.propertyRiskService = propertyRiskService;
         this.rentEstimateService = rentEstimateService;
         this.rateLimiterService = rateLimiterService;
+        this.adminListingService = adminListingService;
     }
 
     private static final int DEFAULT_PAGE_SIZE = 20;
@@ -711,7 +715,9 @@ public class PropertyController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteProperty(@PathVariable Long id, @AuthenticationPrincipal User user) {
+    public ResponseEntity<?> deleteProperty(@PathVariable Long id,
+                                            @RequestParam(required = false) String reason,
+                                            @AuthenticationPrincipal User user) {
         if (user == null) {
             return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         }
@@ -722,7 +728,12 @@ public class PropertyController {
         if (!isOwner && !isAdmin) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
         }
-        propertyService.deleteProperty(id);
+        if (isAdmin) {
+            // An admin's deletion is an audited admin action; the optional reason is kept in the log.
+            adminListingService.deleteListing(user, id, reason);
+        } else {
+            propertyService.deleteProperty(id);
+        }
         return ResponseEntity.ok(Map.of("message", "Deleted successfully"));
     }
 

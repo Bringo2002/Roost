@@ -4,6 +4,7 @@ import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Property;
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.service.AdminListingService;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.PropertyService;
 import com.roost.service.RateLimiterService;
@@ -59,7 +60,7 @@ class PropertyControllerPrivacyTest {
 
         PropertyController controller = new PropertyController(
                 propertyService, propertyRiskService,
-                mock(RentEstimateService.class), mock(RateLimiterService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

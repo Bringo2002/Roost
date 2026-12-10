@@ -6,6 +6,7 @@ import com.roost.model.Property;
 import com.roost.model.Role;
 import com.roost.model.User;
 import com.roost.repository.MediaHashRepository;
+import com.roost.service.AdminListingService;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.PropertyService;
 import com.roost.service.R2StorageService;
@@ -57,7 +58,7 @@ class PropertyControllerSecurityTest {
 
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
 
         // Field-injected dependencies — set via reflection.
         ReflectionTestUtils.setField(controller, "r2StorageService", r2StorageService);

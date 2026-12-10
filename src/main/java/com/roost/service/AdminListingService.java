@@ -78,11 +78,7 @@ public class AdminListingService {
      * @throws ApiException 400 if the reason is too long, 404 if the listing does not exist
      */
     public Property rejectPhotos(User admin, Long id, String reason) {
-        // Checked first so a reason the log cannot hold fails before anything changes or is sent.
-        if (reason != null && reason.length() > AdminAuditLog.REASON_MAX_LENGTH) {
-            throw ApiException.badRequest(
-                    "The reason must be at most " + AdminAuditLog.REASON_MAX_LENGTH + " characters.");
-        }
+        requireReasonFits(reason);
         Map<String, Object> before = photoRejectionState(propertyService.getPropertyById(id));
         Property updated = propertyService.rejectPhotos(id, reason);
         auditService.record(admin, AdminAction.PHOTOS_REJECTED, id, reason, before, photoRejectionState(updated));
@@ -140,6 +136,42 @@ public class AdminListingService {
                         : AdminAction.LISTING_RETURNED_TO_DRAFT;
         auditService.record(admin, action, id, null, before, reviewState(updated));
         return updated;
+    }
+
+    /**
+     * Deletes a listing for good, along with its reviews, reports, community
+     * checks and applications. The listing is copied into the audit entry first,
+     * because the row it describes will no longer exist: the entry's
+     * {@code before} state is the only record of what was removed.
+     *
+     * <p>If the entry cannot be written the whole deletion rolls back.
+     *
+     * @param admin the admin acting
+     * @param id the listing
+     * @param reason why, or null; at most {@link AdminAuditLog#REASON_MAX_LENGTH} characters
+     * @throws ApiException 400 if the reason is too long, 404 if the listing does not exist
+     */
+    public void deleteListing(User admin, Long id, String reason) {
+        requireReasonFits(reason);
+        Map<String, Object> snapshot = listingSnapshot(propertyService.getPropertyById(id));
+        propertyService.deleteProperty(id);
+        auditService.record(admin, AdminAction.LISTING_DELETED, id, reason, snapshot, null);
+    }
+
+    /** Checked before anything changes, so a reason the log cannot hold fails cleanly instead of mid-action. */
+    private static void requireReasonFits(String reason) {
+        if (reason != null && reason.length() > AdminAuditLog.REASON_MAX_LENGTH) {
+            throw ApiException.badRequest(
+                    "The reason must be at most " + AdminAuditLog.REASON_MAX_LENGTH + " characters.");
+        }
+    }
+
+    private static Map<String, Object> listingSnapshot(Property p) {
+        return state("id", p.getId(), "title", p.getTitle(), "buildingName", p.getBuildingName(),
+                "location", p.getLocation(), "status", p.getStatus(),
+                "ownerId", p.getOwner() == null ? null : p.getOwner().getId(),
+                "price", p.getPrice(), "bedrooms", p.getBedrooms(), "type", p.getType(),
+                "available", p.isAvailable(), "verified", p.isVerified());
     }
 
     private static Map<String, Object> documentState(Property p) {

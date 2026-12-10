@@ -5,6 +5,7 @@ import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Property;
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.service.AdminListingService;
 import com.roost.service.GpsReading;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.PropertyService;
@@ -63,7 +64,7 @@ class PropertyControllerVerifyGpsLimitsTest {
         propertyService = mock(PropertyService.class);
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), new RateLimiterService());
+                mock(RentEstimateService.class), new RateLimiterService(), mock(AdminListingService.class));
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
