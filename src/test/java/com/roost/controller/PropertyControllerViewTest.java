@@ -4,6 +4,7 @@ import com.roost.exception.ApiException;
 import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Property;
 import com.roost.model.User;
+import com.roost.service.AdminListingService;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.PropertyService;
 import com.roost.service.RateLimiterService;
@@ -60,7 +61,7 @@ class PropertyControllerViewTest {
     private MockMvc mockMvcFor(User principal) {
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), rateLimiterService);
+                mock(RentEstimateService.class), rateLimiterService, mock(AdminListingService.class));
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(principalResolver(principal))

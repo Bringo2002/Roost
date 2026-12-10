@@ -2,6 +2,7 @@ package com.roost.controller;
 
 import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Property;
+import com.roost.service.AdminListingService;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.PropertyService;
 import com.roost.service.RateLimiterService;
@@ -42,7 +43,7 @@ class PropertyPagingParamsTest {
 
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())

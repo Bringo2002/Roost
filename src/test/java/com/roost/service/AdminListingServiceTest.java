@@ -18,9 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -249,5 +251,98 @@ class AdminListingServiceTest {
                 .when(auditService).record(any(), any(), any(), any(), any(), any());
 
         assertThrows(IllegalStateException.class, () -> service.hideListing(admin, 100L));
+    }
+
+    // ── deleting a listing ───────────────────────────────────────────────
+
+    private Property aFullListing() {
+        User owner = new User();
+        owner.setId(5L);
+        property.setTitle("Sunny 2BR");
+        property.setBuildingName("Acacia Court");
+        property.setLocation("Kilimani, Nairobi");
+        property.setPrice(85000.0);
+        property.setBedrooms(2);
+        property.setType("Apartment");
+        property.setAvailable(true);
+        property.setVerified(true);
+        property.setOwner(owner);
+        return property;
+    }
+
+    @Test
+    @DisplayName("deleting records LISTING_DELETED with a full snapshot of the listing and the reason")
+    void recordsADeletionWithASnapshot() {
+        aFullListing();
+
+        service.deleteListing(admin, 100L, "scam listing");
+
+        verify(auditService).record(eq(admin), eq(AdminAction.LISTING_DELETED), eq(100L), eq("scam listing"),
+                eq(state("id", 100L, "title", "Sunny 2BR", "buildingName", "Acacia Court",
+                        "location", "Kilimani, Nairobi", "status", "PUBLISHED", "ownerId", 5L,
+                        "price", 85000.0, "bedrooms", 2, "type", "Apartment",
+                        "available", true, "verified", true)),
+                isNull());
+    }
+
+    @Test
+    @DisplayName("the snapshot is taken before the listing is deleted, and the entry is written after")
+    void snapshotsFirstThenDeletesThenRecords() {
+        aFullListing();
+        // Once deleted the listing cannot be looked up any more.
+        when(propertyService.getPropertyById(100L))
+                .thenReturn(property)
+                .thenThrow(ApiException.notFound("Property not found with id: 100"));
+
+        service.deleteListing(admin, 100L, null);
+
+        var order = inOrder(propertyService, auditService);
+        order.verify(propertyService).getPropertyById(100L);
+        order.verify(propertyService).deleteProperty(100L);
+        order.verify(auditService).record(eq(admin), eq(AdminAction.LISTING_DELETED), eq(100L), isNull(),
+                any(), isNull());
+    }
+
+    @Test
+    @DisplayName("a listing with no owner is snapshotted with a null owner")
+    void snapshotsAListingWithoutAnOwner() {
+        service.deleteListing(admin, 100L, null);
+
+        verify(auditService).record(eq(admin), eq(AdminAction.LISTING_DELETED), eq(100L), isNull(),
+                argThat((Map<String, ?> snapshot) ->
+                        snapshot != null && snapshot.containsKey("ownerId") && snapshot.get("ownerId") == null),
+                isNull());
+    }
+
+    @Test
+    @DisplayName("deleting an unknown listing is a 404 and nothing is deleted or recorded")
+    void deletingAnUnknownListingIsNotFound() {
+        when(propertyService.getPropertyById(7L)).thenThrow(ApiException.notFound("Property not found with id: 7"));
+
+        assertThrows(ApiException.class, () -> service.deleteListing(admin, 7L, null));
+
+        verify(propertyService, never()).deleteProperty(any());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    @DisplayName("a deletion reason longer than the log holds is a 400, before anything is deleted")
+    void overlongDeletionReasonIsRefusedUpFront() {
+        String reason = "x".repeat(AdminAuditLog.REASON_MAX_LENGTH + 1);
+
+        ApiException error = assertThrows(ApiException.class, () -> service.deleteListing(admin, 100L, reason));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        verify(propertyService, never()).deleteProperty(any());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    @DisplayName("if recording the deletion fails the failure is not swallowed, so the deletion rolls back")
+    void deletionFailsClosedWhenTheEntryFails() {
+        doThrow(new IllegalStateException("audit down"))
+                .when(auditService).record(any(), any(), any(), any(), any(), any());
+
+        assertThrows(IllegalStateException.class, () -> service.deleteListing(admin, 100L, "scam"));
     }
 }
