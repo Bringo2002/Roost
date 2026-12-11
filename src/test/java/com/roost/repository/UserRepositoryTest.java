@@ -12,7 +12,13 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.dao.DataIntegrityViolationException;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -115,5 +121,105 @@ class UserRepositoryTest {
         userRepository.saveAndFlush(account(Role.LANDLORD));
 
         assertEquals(before, userRepository.countActiveAdminsExcept(NOBODY));
+    }
+
+    // ── searching users ──────────────────────────────────────────────────
+
+    private static final Pageable NEWEST_FIRST = PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "id"));
+
+    /** A lower-case token no other test's data contains, so a search sees only this test's users. */
+    private static String token() {
+        return "qz" + System.nanoTime();
+    }
+
+    private User saved(String name, String email, Role role) {
+        User u = user(email);
+        u.setName(name);
+        u.setRole(role);
+        return userRepository.saveAndFlush(u);
+    }
+
+    @Test
+    @DisplayName("finds users by a fragment of their name, ignoring case")
+    void searchesByName() {
+        String token = token();
+        User match = saved("Wanjiku " + token.toUpperCase() + " Mwangi", "w" + token + "@example.com", Role.TENANT);
+        saved("Someone Else", "decoy" + System.nanoTime() + "@example.org", Role.TENANT);
+
+        Page<User> found = userRepository.search("%" + token + "%", null, NEWEST_FIRST);
+
+        assertEquals(1, found.getTotalElements());
+        assertEquals(match.getId(), found.getContent().get(0).getId());
+    }
+
+    @Test
+    @DisplayName("finds users by a fragment of their email")
+    void searchesByEmail() {
+        String token = token();
+        User match = saved("Plain Name", "plain." + token + "@example.com", Role.LANDLORD);
+        saved("Other Person", "decoy" + System.nanoTime() + "@example.com", Role.LANDLORD);
+
+        Page<User> found = userRepository.search("%" + token + "%", null, NEWEST_FIRST);
+
+        assertEquals(1, found.getTotalElements());
+        assertEquals(match.getId(), found.getContent().get(0).getId());
+    }
+
+    @Test
+    @DisplayName("a role narrows the matches to that role only")
+    void searchesWithinARole() {
+        String token = token();
+        saved("Tenant " + token, "t" + token + "@example.com", Role.TENANT);
+        User landlord = saved("Landlord " + token, "l" + token + "@example.com", Role.LANDLORD);
+        saved("Admin " + token, "a" + token + "@example.com", Role.ADMIN);
+
+        assertEquals(3, userRepository.search("%" + token + "%", null, NEWEST_FIRST).getTotalElements());
+
+        Page<User> landlords = userRepository.search("%" + token + "%", Role.LANDLORD, NEWEST_FIRST);
+        assertEquals(1, landlords.getTotalElements());
+        assertEquals(landlord.getId(), landlords.getContent().get(0).getId());
+    }
+
+    @Test
+    @DisplayName("nothing matching gives an empty page, not an error")
+    void noMatchIsAnEmptyPage() {
+        Page<User> found = userRepository.search("%" + token() + "%", null, NEWEST_FIRST);
+
+        assertEquals(0, found.getTotalElements());
+        assertEquals(List.of(), found.getContent());
+    }
+
+    @Test
+    @DisplayName("a pattern's wildcards can be escaped with !, so a % or _ in the search text is taken literally")
+    void escapedWildcardsAreLiteral() {
+        String token = token();
+        User literal = saved("100%_off " + token, "lit" + token + "@example.com", Role.TENANT);
+        saved("1000 off " + token, "wild" + token + "@example.com", Role.TENANT);
+
+        // "100%_off" with its % and _ escaped: only the user whose name really contains them.
+        Page<User> found = userRepository.search("%100!%!_off " + token + "%", null, NEWEST_FIRST);
+
+        assertEquals(1, found.getTotalElements());
+        assertEquals(literal.getId(), found.getContent().get(0).getId());
+    }
+
+    @Test
+    @DisplayName("results are paged and follow the requested order")
+    void pagesAndOrdersResults() {
+        String token = token();
+        User first = saved("A " + token, "a" + token + "@example.com", Role.TENANT);
+        User second = saved("B " + token, "b" + token + "@example.com", Role.TENANT);
+        User third = saved("C " + token, "c" + token + "@example.com", Role.TENANT);
+        String pattern = "%" + token + "%";
+        Sort newestFirst = Sort.by(Sort.Direction.DESC, "id");
+
+        Page<User> firstPage = userRepository.search(pattern, null, PageRequest.of(0, 2, newestFirst));
+        Page<User> secondPage = userRepository.search(pattern, null, PageRequest.of(1, 2, newestFirst));
+
+        assertEquals(3, firstPage.getTotalElements());
+        assertEquals(2, firstPage.getTotalPages());
+        assertEquals(List.of(third.getId(), second.getId()),
+                firstPage.getContent().stream().map(User::getId).toList());
+        assertEquals(List.of(first.getId()), secondPage.getContent().stream().map(User::getId).toList());
     }
 }
