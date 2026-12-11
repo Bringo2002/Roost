@@ -1,5 +1,6 @@
 package com.roost.service;
 
+import com.roost.exception.ApiException;
 import com.roost.model.AdminAuditLog;
 import com.roost.model.Role;
 import com.roost.model.User;
@@ -16,12 +17,15 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
+
+import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -63,6 +67,14 @@ class AdminUserServiceAuditTransactionTest {
 
     @BeforeEach
     void setUp() {
+        // Earlier tests leave committed admins behind, and they cannot be deleted (audit entries
+        // point at them). Switch them off so each test starts with no other active admin.
+        userRepository.findAll().stream()
+                .filter(u -> u.getRole() == Role.ADMIN)
+                .forEach(u -> {
+                    u.setEnabled(false);
+                    userRepository.save(u);
+                });
         admin = saveUser("admin", Role.ADMIN);
         target = saveUser("target", Role.TENANT);
     }
@@ -122,5 +134,57 @@ class AdminUserServiceAuditTransactionTest {
         assertTrue(userRepository.findById(target.getId()).orElseThrow().isEnabled(),
                 "the user must still be enabled: the change rolled back with the failed entry");
         assertEquals(0, entriesAbout(target).getTotalElements());
+    }
+
+    // ── safety rules, against a real database ────────────────────────────
+
+    private User reload(User user) {
+        return userRepository.findById(user.getId()).orElseThrow();
+    }
+
+    @Test
+    @DisplayName("an admin cannot disable or lock themselves, and the database is unchanged")
+    void selfProtectionHoldsInTheDatabase() {
+        ApiException disable = assertThrows(ApiException.class,
+                () -> service.setEnabled(admin, admin.getId(), false));
+        ApiException lock = assertThrows(ApiException.class,
+                () -> service.setLocked(admin, admin.getId(), true));
+
+        assertEquals(HttpStatus.FORBIDDEN, disable.getStatus());
+        assertEquals(HttpStatus.FORBIDDEN, lock.getStatus());
+        assertTrue(reload(admin).isEnabled());
+        assertTrue(reload(admin).isAccountNonLocked());
+        assertEquals(0, entriesAbout(admin).getTotalElements());
+    }
+
+    @Test
+    @DisplayName("the only active admin cannot be disabled or locked, even by an admin who is leaving")
+    void lastActiveAdminIsProtectedInTheDatabase() {
+        // Still able to sign in, but waiting out a deletion grace period, so not counted as "remaining".
+        User leaving = saveUser("leaving-admin", Role.ADMIN);
+        leaving.setDeletionScheduledAt(LocalDateTime.now().plusDays(10));
+        userRepository.save(leaving);
+
+        ApiException disable = assertThrows(ApiException.class,
+                () -> service.setEnabled(leaving, admin.getId(), false));
+        ApiException lock = assertThrows(ApiException.class,
+                () -> service.setLocked(leaving, admin.getId(), true));
+
+        assertEquals(HttpStatus.CONFLICT, disable.getStatus());
+        assertEquals(HttpStatus.CONFLICT, lock.getStatus());
+        assertTrue(reload(admin).isEnabled());
+        assertTrue(reload(admin).isAccountNonLocked());
+        assertEquals(0, entriesAbout(admin).getTotalElements());
+    }
+
+    @Test
+    @DisplayName("with a second active admin, one admin can disable the other")
+    void anAdminCanBeDisabledWhenAnotherRemains() {
+        User second = saveUser("second-admin", Role.ADMIN);
+
+        service.setEnabled(admin, second.getId(), false);
+
+        assertFalse(reload(second).isEnabled());
+        assertEquals(1, entriesAbout(second).getTotalElements());
     }
 }

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
 
@@ -159,5 +160,115 @@ class AdminUserServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.setEnabled(admin, 42L, false));
         assertThrows(IllegalStateException.class, () -> service.setLocked(admin, 42L, true));
+    }
+
+    // ── safety rules ─────────────────────────────────────────────────────
+
+    private User anAdmin(long id) {
+        User other = new User();
+        other.setId(id);
+        other.setEmail("admin" + id + "@example.com");
+        other.setRole(Role.ADMIN);
+        other.setEnabled(true);
+        other.setAccountNonLocked(true);
+        when(userRepository.findById(id)).thenReturn(Optional.of(other));
+        return other;
+    }
+
+    private void assertRefused(HttpStatus status, Runnable action) {
+        ApiException error = assertThrows(ApiException.class, action::run);
+        assertEquals(status, error.getStatus());
+        verify(userRepository, never()).save(any(User.class));
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    @DisplayName("an admin cannot disable or lock their own account")
+    void cannotRemoveOwnAccess() {
+        when(userRepository.findById(99L)).thenReturn(Optional.of(admin));
+
+        assertRefused(HttpStatus.FORBIDDEN, () -> service.setEnabled(admin, 99L, false));
+        assertRefused(HttpStatus.FORBIDDEN, () -> service.setLocked(admin, 99L, true));
+    }
+
+    @Test
+    @DisplayName("an admin may still enable or unlock their own account")
+    void mayRestoreOwnAccess() {
+        admin.setEnabled(false);
+        admin.setAccountNonLocked(false);
+        when(userRepository.findById(99L)).thenReturn(Optional.of(admin));
+
+        service.setEnabled(admin, 99L, true);
+        service.setLocked(admin, 99L, false);
+
+        assertTrue(admin.isEnabled());
+        assertTrue(admin.isAccountNonLocked());
+    }
+
+    @Test
+    @DisplayName("the only active admin cannot be disabled or locked by someone else")
+    void cannotRemoveTheLastActiveAdmin() {
+        anAdmin(50L);
+        when(userRepository.countActiveAdminsExcept(50L)).thenReturn(0L);
+
+        assertRefused(HttpStatus.CONFLICT, () -> service.setEnabled(admin, 50L, false));
+        assertRefused(HttpStatus.CONFLICT, () -> service.setLocked(admin, 50L, true));
+    }
+
+    @Test
+    @DisplayName("an admin can be disabled or locked while another active admin remains")
+    void mayRemoveAnAdminWhenAnotherRemains() {
+        User other = anAdmin(50L);
+        when(userRepository.countActiveAdminsExcept(50L)).thenReturn(1L);
+
+        service.setEnabled(admin, 50L, false);
+        assertFalse(other.isEnabled());
+
+        service.setLocked(admin, 50L, true);
+        assertFalse(other.isAccountNonLocked());
+        verify(auditService).record(eq(admin), eq(AdminAction.USER_DISABLED), eq(50L), isNull(), any(), any());
+    }
+
+    @Test
+    @DisplayName("an admin who cannot sign in anyway is not protected, even when they are the last one listed")
+    void anAdminWhoCannotSignInIsNotProtected() {
+        User disabled = anAdmin(50L);
+        disabled.setEnabled(false);
+        User leaving = anAdmin(51L);
+        leaving.setDeletionScheduledAt(LocalDateTime.now().plusDays(10));
+        User locked = anAdmin(52L);
+        locked.setAccountNonLocked(false);
+        when(userRepository.countActiveAdminsExcept(any())).thenReturn(0L);
+
+        service.setEnabled(admin, 50L, false);
+        service.setLocked(admin, 51L, true);
+        service.setEnabled(admin, 52L, false);
+
+        verify(userRepository, never()).countActiveAdminsExcept(any());
+    }
+
+    @Test
+    @DisplayName("enabling or unlocking an admin is never blocked by the last-admin rule")
+    void restoringAnAdminIsNeverBlocked() {
+        User other = anAdmin(50L);
+        other.setEnabled(false);
+        other.setAccountNonLocked(false);
+        when(userRepository.countActiveAdminsExcept(50L)).thenReturn(0L);
+
+        service.setEnabled(admin, 50L, true);
+        service.setLocked(admin, 50L, false);
+
+        assertTrue(other.isEnabled());
+        assertTrue(other.isAccountNonLocked());
+        verify(userRepository, never()).countActiveAdminsExcept(any());
+    }
+
+    @Test
+    @DisplayName("tenants and landlords are never subject to the last-admin rule")
+    void nonAdminsAreNotChecked() {
+        service.setEnabled(admin, 42L, false);
+        service.setLocked(admin, 42L, true);
+
+        verify(userRepository, never()).countActiveAdminsExcept(any());
     }
 }
