@@ -16,6 +16,11 @@ import org.testcontainers.utility.DockerImageName;
  *
  * <p>Tests that need an empty database of their own (migration tests) create
  * one with {@code CREATE DATABASE} under a name no other test uses.
+ *
+ * <p>A test that commits its data (transaction propagation NOT_SUPPORTED, or
+ * {@code @Commit}) must not use the container's default database: its rows would
+ * leak into the rollback-based repository tests that share it. Give it its own
+ * container, or its own database.
  */
 public final class SharedPostgres {
 
