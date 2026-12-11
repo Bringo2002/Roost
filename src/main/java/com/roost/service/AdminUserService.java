@@ -1,6 +1,7 @@
 package com.roost.service;
 
 import com.roost.exception.ApiException;
+import com.roost.model.Role;
 import com.roost.model.User;
 import com.roost.repository.UserRepository;
 import org.springframework.stereotype.Service;
@@ -12,6 +13,17 @@ import java.util.Map;
  * Admin operations on a user account's state. Each call changes the account
  * and records it in the audit log inside one transaction, so the two commit or
  * roll back together.
+ *
+ * <p>Two rules keep the admin console from locking everyone out, and they apply
+ * only when access is being <em>removed</em> (disable, lock); restoring access is
+ * never refused:
+ * <ul>
+ *   <li>an admin cannot disable or lock their own account (403);</li>
+ *   <li>nobody can disable or lock the only admin who can still sign in (409).</li>
+ * </ul>
+ * The count behind the second rule is read, not locked, so two admins removing
+ * each other at the same instant could both pass it. That needs a row lock on the
+ * admin accounts and is a known follow-up, not something this class prevents.
  *
  * <p>Who may call these, and the notification a user gets afterwards, belong
  * to the controller: a notification must only go out once the change has
@@ -39,10 +51,14 @@ public class AdminUserService {
      * @param userId the user to change
      * @param enabled true to enable the account, false to disable it
      * @return the saved user
-     * @throws ApiException with status 404 if there is no such user
+     * @throws ApiException with status 404 if there is no such user, 403 if an admin
+     *         disables their own account, 409 if it is the only active admin
      */
     public User setEnabled(User admin, Long userId, boolean enabled) {
         User target = find(userId);
+        if (!enabled) {
+            requireAccessMayBeRemoved(admin, target, "disable", "disabled");
+        }
         boolean before = target.isEnabled();
         target.setEnabled(enabled);
         User saved = userRepository.save(target);
@@ -61,16 +77,44 @@ public class AdminUserService {
      * @param userId the user to change
      * @param locked true to lock the account, false to unlock it
      * @return the saved user
-     * @throws ApiException with status 404 if there is no such user
+     * @throws ApiException with status 404 if there is no such user, 403 if an admin
+     *         locks their own account, 409 if it is the only active admin
      */
     public User setLocked(User admin, Long userId, boolean locked) {
         User target = find(userId);
+        if (locked) {
+            requireAccessMayBeRemoved(admin, target, "lock", "locked");
+        }
         boolean before = !target.isAccountNonLocked();
         target.setAccountNonLocked(!locked); // locked means accountNonLocked is false
         User saved = userRepository.save(target);
         auditService.record(admin, locked ? AdminAction.USER_LOCKED : AdminAction.USER_UNLOCKED, userId, null,
                 Map.of("locked", before), Map.of("locked", locked));
         return saved;
+    }
+
+    /**
+     * Refuses a change that would take the admin console away from the person
+     * making it, or from everyone.
+     *
+     * @param verb the action, as in "You can't {@code verb} your own account"
+     * @param pastTense the same action as in "it can't be {@code pastTense}"
+     */
+    private void requireAccessMayBeRemoved(User admin, User target, String verb, String pastTense) {
+        if (admin.getId() != null && admin.getId().equals(target.getId())) {
+            throw ApiException.forbidden("You can't " + verb + " your own account.");
+        }
+        // An admin who cannot sign in anyway has no access left to protect.
+        if (target.getRole() == Role.ADMIN && canSignIn(target)
+                && userRepository.countActiveAdminsExcept(target.getId()) == 0) {
+            throw ApiException.conflict("That is the only active admin, so it can't be " + pastTense
+                    + ". Make another admin active first.");
+        }
+    }
+
+    /** The same test the repository count applies: enabled, unlocked, and not about to be deleted. */
+    private static boolean canSignIn(User user) {
+        return user.isEnabled() && user.isAccountNonLocked() && user.getDeletionScheduledAt() == null;
     }
 
     private User find(Long userId) {

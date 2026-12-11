@@ -168,4 +168,38 @@ class AdminControllerUserStateTest {
                         .content("{}"))
                 .andExpect(status().isBadRequest());
     }
+
+    // ── safety rules ──────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("an admin disabling their own account is a 403 and nothing is saved")
+    void cannotDisableYourself() throws Exception {
+        loginAs(adminUser);
+        when(userRepository.findById(99L)).thenReturn(Optional.of(adminUser));
+
+        mockMvc.perform(patch("/api/admin/users/99/enabled")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("enabled", false))))
+                .andExpect(status().isForbidden());
+
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("locking the only active admin is a 409 and nothing is saved")
+    void cannotLockTheLastAdmin() throws Exception {
+        loginAs(adminUser);
+        User onlyAdmin = new User();
+        onlyAdmin.setId(50L);
+        onlyAdmin.setRole(Role.ADMIN);
+        when(userRepository.findById(50L)).thenReturn(Optional.of(onlyAdmin));
+        when(userRepository.countActiveAdminsExcept(50L)).thenReturn(0L);
+
+        mockMvc.perform(patch("/api/admin/users/50/locked")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("locked", true))))
+                .andExpect(status().isConflict());
+
+        verify(userRepository, never()).save(any(User.class));
+    }
 }
