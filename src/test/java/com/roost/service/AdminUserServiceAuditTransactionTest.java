@@ -48,6 +48,8 @@ class AdminUserServiceAuditTransactionTest {
 
     private static final PageRequest FIRST_PAGE = PageRequest.of(0, 10);
 
+    // Deliberately not SharedPostgres: this test commits real rows (NOT_SUPPORTED above). On the
+    // shared database they would show up in the repository tests that count rows and roll back.
     @Container
     @ServiceConnection
     static PostgreSQLContainer<?> postgres =
