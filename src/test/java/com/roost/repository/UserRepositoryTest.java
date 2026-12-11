@@ -12,6 +12,9 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.dao.DataIntegrityViolationException;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,5 +63,57 @@ class UserRepositoryTest {
     void rejectsPaddedEmail() {
         assertThrows(DataIntegrityViolationException.class,
                 () -> userRepository.saveAndFlush(user(" ada@example.com ")));
+    }
+
+    // ── active admins ────────────────────────────────────────────────────
+
+    /** No such user, so "everyone except this id" means everyone. */
+    private static final Long NOBODY = 0L;
+
+    private static User account(Role role) {
+        User u = user("acct+" + System.nanoTime() + "@example.com");
+        u.setRole(role);
+        return u;
+    }
+
+    @Test
+    @DisplayName("counts the other admins who can sign in, and leaves out the one named")
+    void countsOtherActiveAdmins() {
+        long others = userRepository.countActiveAdminsExcept(NOBODY);
+        User first = userRepository.saveAndFlush(account(Role.ADMIN));
+        User second = userRepository.saveAndFlush(account(Role.ADMIN));
+
+        assertEquals(others + 2, userRepository.countActiveAdminsExcept(NOBODY));
+        assertEquals(others + 1, userRepository.countActiveAdminsExcept(first.getId()));
+        assertEquals(others + 1, userRepository.countActiveAdminsExcept(second.getId()));
+    }
+
+    @Test
+    @DisplayName("an admin who is disabled, locked, or scheduled for deletion does not count")
+    void ignoresAdminsWhoCannotSignIn() {
+        long before = userRepository.countActiveAdminsExcept(NOBODY);
+
+        User disabled = account(Role.ADMIN);
+        disabled.setEnabled(false);
+        User locked = account(Role.ADMIN);
+        locked.setAccountNonLocked(false);
+        User leaving = account(Role.ADMIN);
+        leaving.setDeletionScheduledAt(LocalDateTime.now().plusDays(10));
+        userRepository.saveAndFlush(disabled);
+        userRepository.saveAndFlush(locked);
+        userRepository.saveAndFlush(leaving);
+
+        assertEquals(before, userRepository.countActiveAdminsExcept(NOBODY));
+    }
+
+    @Test
+    @DisplayName("tenants and landlords are never counted, however active")
+    void ignoresEveryoneWhoIsNotAnAdmin() {
+        long before = userRepository.countActiveAdminsExcept(NOBODY);
+
+        userRepository.saveAndFlush(account(Role.TENANT));
+        userRepository.saveAndFlush(account(Role.LANDLORD));
+
+        assertEquals(before, userRepository.countActiveAdminsExcept(NOBODY));
     }
 }
