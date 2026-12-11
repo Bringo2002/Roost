@@ -696,6 +696,22 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     List<GeoPoint> findGpsVerifiedMissingNearbyFacilities(Pageable pageable);
 
     /**
+     * Listing ids after {@code after}, in order: one page of the photo thumbnail
+     * backfill. Keyset paging on the id, so a page costs the same however far
+     * the backfill has got and a listing saved meanwhile cannot shift it.
+     */
+    @Query("select p.id from Property p where p.id > :after order by p.id")
+    List<Long> findIdsAfter(@Param("after") long after, Pageable pageable);
+
+    /** Cover photo URLs of the given listings; see {@link #findIdsAfter}. */
+    @Query("select p.imageUrl from Property p where p.id in :ids and p.imageUrl is not null")
+    List<String> findCoverPhotoUrls(@Param("ids") Collection<Long> ids);
+
+    /** Gallery photo URLs of the given listings; see {@link #findIdsAfter}. */
+    @Query("select u from Property p join p.imageUrls u where p.id in :ids")
+    List<String> findGalleryPhotoUrls(@Param("ids") Collection<Long> ids);
+
+    /**
      * Writes only the facilities column. A targeted UPDATE (rather than
      * load + save) so a lookup that took seconds can't overwrite fields the
      * landlord edited in the meantime.

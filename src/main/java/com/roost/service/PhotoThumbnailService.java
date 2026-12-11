@@ -32,9 +32,24 @@ public class PhotoThumbnailService {
      *         of this bucket's JPEG photos, or the photo could not be read as an image
      */
     public boolean generate(String photoUrl) {
+        return generate(photoUrl, false);
+    }
+
+    /**
+     * Like {@link #generate}, but leaves a photo that already has a thumbnail
+     * alone, which is what makes a backfill cheap to run over everything.
+     */
+    public boolean generateIfMissing(String photoUrl) {
+        return generate(photoUrl, true);
+    }
+
+    private boolean generate(String photoUrl, boolean onlyIfMissing) {
         String key = PhotoThumbnails.keyFromUrl(storage.getPublicBaseUrl(), photoUrl);
         String thumbnailKey = PhotoThumbnails.thumbnailKey(key);
         if (thumbnailKey == null) {
+            return false;
+        }
+        if (onlyIfMissing && storage.exists(thumbnailKey)) {
             return false;
         }
 
