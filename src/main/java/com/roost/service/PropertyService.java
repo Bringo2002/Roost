@@ -16,6 +16,7 @@ import com.roost.repository.ReviewRepository;
 import com.roost.repository.UserRepository;
 import com.roost.util.GeoUtils;
 import com.roost.event.GpsVerifiedEvent;
+import com.roost.event.PropertyPhotosAddedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -28,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -217,7 +219,33 @@ public class PropertyService {
         // should wait for a later edit or the first report.
         Property saved = propertyRepository.save(property);
         propertyRiskService.recompute(saved);
-        return populateRatings(propertyRepository.save(saved));
+        Property result = populateRatings(propertyRepository.save(saved));
+        publishPhotosAdded(property, Set.of());
+        return result;
+    }
+
+    /** The distinct, non-blank photo URLs of a listing: the cover image and the gallery. */
+    private static Set<String> photoUrls(Property property) {
+        Set<String> urls = new LinkedHashSet<>();
+        if (property.getImageUrl() != null && !property.getImageUrl().isBlank()) {
+            urls.add(property.getImageUrl());
+        }
+        if (property.getImageUrls() != null) {
+            for (String url : property.getImageUrls()) {
+                if (url != null && !url.isBlank()) {
+                    urls.add(url);
+                }
+            }
+        }
+        return urls;
+    }
+
+    /** Announces the listing's photos that are not in {@code before}, so thumbnails get made for them. */
+    private void publishPhotosAdded(Property property, Set<String> before) {
+        List<String> added = photoUrls(property).stream().filter(url -> !before.contains(url)).toList();
+        if (!added.isEmpty()) {
+            eventPublisher.publishEvent(new PropertyPhotosAddedEvent(added));
+        }
     }
 
     /**
@@ -614,6 +642,7 @@ public class PropertyService {
         // Read before the full overwrite below: deciding whether the address
         // changed needs the old text, and it is replaced a few lines down.
         String previousAddress = existing.getLocation();
+        Set<String> previousPhotos = photoUrls(existing);
         existing.setTitle(updated.getTitle());
         existing.setBuildingName(updated.getBuildingName());
         existing.setLocation(updated.getLocation());
@@ -742,7 +771,9 @@ public class PropertyService {
         existing.setLastConfirmedAt(LocalDateTime.now());
         recomputeVerification(existing);
         propertyRiskService.recompute(existing);
-        return populateRatings(propertyRepository.save(existing));
+        Property result = populateRatings(propertyRepository.save(existing));
+        publishPhotosAdded(existing, previousPhotos);
+        return result;
     }
 
     public Property getByEndorsementToken(String token) {

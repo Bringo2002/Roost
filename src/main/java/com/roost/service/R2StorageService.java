@@ -249,15 +249,29 @@ public class R2StorageService {
         return publicBaseUrl + "/" + key;
     }
 
+    /**
+     * Stores bytes at a key the caller chose, for public access. Used for
+     * derived files whose name follows from another file's, such as a photo's
+     * thumbnail; an existing object at the key is replaced.
+     */
+    public void putPublic(String key, byte[] data, String contentType) {
+        requirePublicConfigured();
+        put(key, data, contentType);
+    }
+
     private String upload(byte[] data, String keyPrefix, String contentType, String extension) {
         requireConfigured();
         String key = keyPrefix + UUID.randomUUID() + (extension == null ? "" : extension);
+        put(key, data, contentType);
+        return key;
+    }
+
+    private void put(String key, byte[] data, String contentType) {
         PutObjectRequest.Builder requestBuilder = PutObjectRequest.builder().bucket(bucket).key(key);
         if (contentType != null && !contentType.isBlank()) {
             requestBuilder = requestBuilder.contentType(contentType);
         }
         s3Client.putObject(requestBuilder.build(), RequestBody.fromBytes(data));
-        return key;
     }
 
     public byte[] download(String key) {
