@@ -165,14 +165,23 @@ With the `aws` profile (the one EC2 runs; needs the variables from `deploy/aws/e
 
 ### Schema Migrations
 
-Schema changes are versioned Flyway migrations in `src/main/resources/db/migration/` (`V1__baseline_schema.sql`, `V2__…`, and so on). They run automatically on application startup, and the `aws` profile that the EC2 service runs currently sets `ddl-auto=update`; switching it to `validate` is a cleanup candidate once Flyway migrations cover every table and column the entities use.
+Schema changes are versioned Flyway migrations in `src/main/resources/db/migration/` (`V1__baseline_schema.sql`, `V2__…`, and so on). They run automatically on application startup. `application.properties` and the `aws` profile that the EC2 service runs both still set `ddl-auto=update`, so Hibernate can add what a migration forgot. The migrations now cover every table and column the entities map (V17 creates the tables that only Hibernate used to create, V18 adds the columns), and `SchemaValidationTest` keeps it that way: it builds a fresh database from the migrations alone and starts Hibernate in `validate` mode, so a new entity field or table without a migration fails the build.
+
+Switching the `aws` profile to `validate` is still open. A fresh database passing proves the migrations are complete, not that production matches them, and a failed validation stops the app from starting. Run the app once with `validate` against a restored copy of the production database before changing the setting.
 
 When changing the schema:
 1. Add the next `V<n>__short_description.sql` file. Never edit a migration that has already been applied.
-2. Add or update the field on the JPA `@Entity` class in `src/main/java/com/roost/model/`.
+2. Add or update the field on the JPA `@Entity` class in `src/main/java/com/roost/model/`. The migration and the entity change ship together: `SchemaValidationTest` fails if the entity maps a column no migration creates.
 3. In the same migration, backfill existing rows before adding a NOT NULL or CHECK constraint. If the migration can fail on existing data, audit production data first.
 
 **`pg_trgm` is a hard requirement, not best-effort.** `V1__baseline_schema.sql` runs `CREATE EXTENSION IF NOT EXISTS pg_trgm`, and `V2__add_extended_columns_and_indexes.sql` creates six trigram GIN indexes (`*_trgm`, using `gin_trgm_ops`) with no fallback. If the extension is unavailable on a database, the migration fails and the application does not start; it does not degrade to search without trigram indexes. The comment above those indexes in V2 says "best-effort", which is wrong. It is left as is because Flyway checksums every applied migration, comments included, so editing V2 can fail validation on the deployed RDS database. To confirm a database has it: `SELECT extname FROM pg_extension WHERE extname = 'pg_trgm';`.
+
+### Deployed Environment (EC2)
+
+- **Service:** systemd unit `roost.service` (`deploy/aws/roost.service`), running `/opt/roost/app.jar` as user `roost` with `-Dspring.profiles.active=aws`. Environment variables come from `/etc/roost/env` (template: `deploy/aws/env.template`).
+- **Logs:** the unit appends stdout and stderr to `/var/log/roost/app.log`. They are **not** in `journalctl -u roost.service`, which holds only systemd's own start and stop lines. Search the file, for example `sudo grep -E "WARN|ERROR" /var/log/roost/app.log | tail`. The file is not rotated yet.
+- **Deploy:** the CI workflow (`.github/workflows/ci-cd.yml`) runs the tests, builds the JAR, copies it to the instance, saves the old one as `/opt/roost/app.jar.bak`, restarts the service and checks it came up. If the check fails it restores the `.bak` JAR and restarts. The deploy job only runs after the tests pass, so a failing test suite means nothing is deployed. `deploy/aws/deploy.sh` is the manual route (`sudo ./deploy.sh [PATH_TO_JAR]`).
+- **What "healthy" means:** `/api/auth/health` does not exist. The check falls back to any 2xx to 4xx answer from `/`, and unauthenticated requests to unknown paths return 401, so it proves only that the JVM is answering HTTP. Read the log and `flyway_schema_history` to confirm a deploy did what you expect.
 
 ### Dependency Checks
 
@@ -237,7 +246,7 @@ Target: GC pause budget of **< 10 ms** p99 for API request serving.
 # Set in the ExecStart line of deploy/aws/roost.service.
 ```
 
-The current `deploy/aws/roost.service` sets only heap bounds (`-Xms256m -Xmx768m`) and no collector flag. Add explicit GC flags when deploying at scale.
+The current `deploy/aws/roost.service` sets only heap bounds (`-Xms256m -Xmx1024m`) and no collector flag. Add explicit GC flags when deploying at scale.
 
 ### API Versioning Rule
 
@@ -272,13 +281,13 @@ The current `deploy/aws/roost.service` sets only heap bounds (`-Xms256m -Xmx768m
 
 Do not write implementation code without a preceding failing test. The cycle is: **Red → Green → Refactor.**
 
-**Current state:** This debt has been paid off. The suite now spans 24 test files covering repositories, services, controllers, and DTOs (`src/test/java/com/roost/{repository,service,controller,dto}/`), following the Red → Green → Refactor cycle and the minimum-coverage table below. Keep extending this pattern — do not regress to writing implementation code without a preceding failing test.
+**Current state:** This debt has been paid off. The suite covers repositories, Flyway migrations, services, controllers, DTOs, security and configuration (`src/test/java/com/roost/`), following the Red → Green → Refactor cycle and the minimum-coverage table below. Keep extending this pattern — do not regress to writing implementation code without a preceding failing test.
 
 ### Minimum Coverage Requirements
 
 | Layer | Required tests |
 |---|---|
-| **Layer 1 — Repositories** | Integration tests using `@DataJpaTest` with an embedded or containerized PostgreSQL (Testcontainers). Test all custom `@Query` methods. Test Flyway migrations against a real database — never mock JDBC for migration tests. |
+| **Layer 1 — Repositories** | Integration tests using `@DataJpaTest` with an embedded or containerized PostgreSQL (Testcontainers). Test all custom `@Query` methods. Test Flyway migrations against a real database — never mock JDBC for migration tests. Tests share one PostgreSQL container through `testsupport/SharedPostgres`; a test that needs a database untouched by other tests creates its own inside it (see `SchemaValidationTest`). |
 | **Layer 1 — Entities** | Unit tests for any non-trivial entity logic (computed fields, validation methods). |
 | **Layer 2 — Services** | Unit tests with mocked repositories (Mockito `@Mock` + `@InjectMocks`). Test business logic paths: success, validation failures, authorization failures, edge cases. Test every branch in methods like `recomputeVerification`, `reportProperty` (threshold crossing), `submitCommunityCheck`. |
 | **Layer 2 — Controllers** | Integration tests using `@SpringBootTest` + `MockMvc` for every controller endpoint. Test: correct HTTP status codes, response body structure, authorization enforcement (authenticated vs. unauthenticated, role-based access), and error responses. |
@@ -338,6 +347,8 @@ When producing code for this repository:
 - Any mention of `anthropic.com`, `openai.com`, or other AI vendor domains
 
 Commits must read as if authored solely by the human developer. This is a **security and privacy rule** — AI session metadata has no place in version control history and is extremely difficult to fully purge once pushed to a remote.
+
+The `commit-hygiene` workflow (`.github/workflows/commit-hygiene.yml`, script `.github/scripts/check-commit-trailers.sh`) fails a pull request whose commits carry any of these, so the rule is checked before a merge rather than after.
 
 ### When to Stop and Ask
 
