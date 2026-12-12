@@ -52,6 +52,9 @@ public class SecurityConfig {
                 // is re-dispatched to /error, denied as anonymous, and reaches the
                 // client as an empty 401/403 that hides the real status.
                 .requestMatchers("/error").permitAll()
+                // Uptime monitors cannot log in. Only the health endpoint is exposed
+                // (see management.endpoints.web.exposure.include).
+                .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers("/api/auth/**").permitAll()
                 // Require auth for all property endpoints except GET and POST report
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/properties/**").permitAll()
