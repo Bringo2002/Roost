@@ -13,6 +13,7 @@ import com.roost.repository.MediaHashRepository;
 import com.roost.service.AdminListingService;
 import com.roost.service.GpsReading;
 import com.roost.service.MediaUploadPolicy;
+import com.roost.service.MediaUrlPolicy;
 import com.roost.service.PropertyService;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.RentEstimateService;
@@ -421,6 +422,9 @@ public class PropertyController {
         property.setId(null);
         property.setOwner(user);
         property.setLandlordId(user.getId().toString());
+        if (!MediaUrlPolicy.foreignUrls(publicMediaBase(), mediaUrls(property), List.of()).isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", MEDIA_NOT_OURS));
+        }
         property.setLandlordName(user.getName());
         property.setLandlordPhone(user.getPhone() != null ? user.getPhone() : property.getLandlordPhone());
 
@@ -592,14 +596,39 @@ public class PropertyController {
 
         // Idempotent: if the hash already exists, skip the insert.
         if (mediaHashRepository.findByContentHash(contentHash).isEmpty()) {
-            // Validate the URL points to our own R2 bucket -- without
-            // this, a caller could record an arbitrary URL and the app
-            // would later serve or reference it as if it were a
-            // legitimate upload.
+            // The dedup index maps a content hash to a URL that later uploaders of
+            // the same bytes are handed back, so every field has to be provably
+            // real: a URL in our own bucket that is exactly the object `key`
+            // names, an object that exists, and (for photos) bytes that really
+            // hash to contentHash. Otherwise one caller could point a hash at
+            // someone else's file or at a file that is not what it claims.
             String r2Base = r2StorageService.getPublicBaseUrl();
-            if (r2Base != null && !r2Base.isBlank() && !publicUrl.startsWith(r2Base)) {
-                return ResponseEntity.badRequest()
-                        .body(Map.of("error", "publicUrl must point to the configured R2 bucket."));
+            if (r2Base != null && !r2Base.isBlank()) {
+                if (!MediaUrlPolicy.isOwnMedia(publicUrl, r2Base)) {
+                    return ResponseEntity.badRequest()
+                            .body(Map.of("error", "publicUrl must point to the configured R2 bucket."));
+                }
+                String expectedKey = MediaUrlPolicy.keyOf(publicUrl, r2Base);
+                if (!expectedKey.equals(key)) {
+                    return ResponseEntity.badRequest()
+                            .body(Map.of("error", "publicUrl does not match key."));
+                }
+                if (!r2StorageService.exists(key)) {
+                    return ResponseEntity.badRequest()
+                            .body(Map.of("error", "No uploaded file found for that key."));
+                }
+                if (!contentType.startsWith("image/")) {
+                    // Videos can be up to 500 MB, too big to re-hash here. They are not
+                    // deduplicated, which is harmless: the upload itself already worked.
+                    return ResponseEntity.ok(Map.of("recorded", false));
+                }
+                if (sizeBytes > MediaUploadPolicy.MAX_PHOTO_BYTES) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "sizeBytes is too large."));
+                }
+                if (!sha256Hex(r2StorageService.download(key)).equalsIgnoreCase(contentHash)) {
+                    return ResponseEntity.badRequest()
+                            .body(Map.of("error", "contentHash does not match the uploaded file."));
+                }
             }
             MediaHash hash = new MediaHash(contentHash, publicUrl, key, contentType, sizeBytes);
             mediaHashRepository.save(hash);
@@ -739,6 +768,9 @@ public class PropertyController {
         if (user.getRole() != Role.LANDLORD || existing.getOwner() == null || !existing.getOwner().getId().equals(user.getId())) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
         }
+        if (!MediaUrlPolicy.foreignUrls(publicMediaBase(), mediaUrls(property), mediaUrls(existing)).isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", MEDIA_NOT_OURS));
+        }
         return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.updateProperty(id, property)));
     }
 
@@ -826,5 +858,31 @@ public class PropertyController {
         }
         return ResponseEntity.ok(PropertyResponseDto.forOwner(
                 propertyService.endorseListing(token, verifierName, verifierPhone)));
+    }
+
+    private static final String MEDIA_NOT_OURS =
+            "Photos, videos and documents must be uploaded through Roost.";
+
+    /** Our public bucket's base URL, or null when uploads are not configured (local development). */
+    private String publicMediaBase() {
+        return r2StorageService == null ? null : r2StorageService.getPublicBaseUrl();
+    }
+
+    /** Every media URL a listing refers to: photos, documents and the video. */
+    private static List<String> mediaUrls(Property p) {
+        List<String> urls = new java.util.ArrayList<>();
+        if (p.getImageUrls() != null) urls.addAll(p.getImageUrls());
+        if (p.getDocumentUrls() != null) urls.addAll(p.getDocumentUrls());
+        if (p.getVideoUrl() != null) urls.add(p.getVideoUrl());
+        return urls;
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

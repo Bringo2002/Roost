@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -104,23 +105,141 @@ class PropertyControllerSecurityTest {
         verify(mediaHashRepository, never()).save(any());
     }
 
-    @Test
-    @DisplayName("confirm-upload accepts a publicUrl matching the R2 base URL")
-    void confirmUpload_acceptsValidUrl() throws Exception {
-        when(r2StorageService.getPublicBaseUrl()).thenReturn("https://media.roost.co.ke");
+    private static final String BASE = "https://media.roost.co.ke";
+    private static final String KEY = "properties/123.jpg";
+    private static final byte[] PHOTO = "photo-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+    private static String sha256(byte[] bytes) throws Exception {
+        return java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    }
+
+    private static String confirmBody(String hash, String url, String key, String contentType) {
+        return "{\"contentHash\":\"" + hash + "\","
+                + "\"publicUrl\":\"" + url + "\","
+                + "\"key\":\"" + key + "\","
+                + "\"contentType\":\"" + contentType + "\","
+                + "\"sizeBytes\":\"" + PHOTO.length + "\"}";
+    }
+
+    private void bucketHasPhoto() {
+        when(r2StorageService.getPublicBaseUrl()).thenReturn(BASE);
         when(mediaHashRepository.findByContentHash(any())).thenReturn(Optional.empty());
+        when(r2StorageService.exists(KEY)).thenReturn(true);
+        when(r2StorageService.download(KEY)).thenReturn(PHOTO);
+    }
+
+    @Test
+    @DisplayName("confirm-upload records a real photo whose key, URL and hash all agree")
+    void confirmUpload_acceptsVerifiedPhoto() throws Exception {
+        bucketHasPhoto();
 
         mockMvc.perform(post("/api/properties/confirm-upload")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contentHash\":\"abc123\","
-                                + "\"publicUrl\":\"https://media.roost.co.ke/photos/123.jpg\","
-                                + "\"key\":\"photos/123.jpg\","
-                                + "\"contentType\":\"image/jpeg\","
-                                + "\"sizeBytes\":\"1024\"}"))
+                        .content(confirmBody(sha256(PHOTO), BASE + "/" + KEY, KEY, "image/jpeg")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.recorded").value(true));
 
         verify(mediaHashRepository).save(any(MediaHash.class));
+    }
+
+    @Test
+    @DisplayName("confirm-upload rejects a hash that is not the hash of the uploaded file")
+    void confirmUpload_rejectsWrongHash() throws Exception {
+        bucketHasPhoto();
+
+        mockMvc.perform(post("/api/properties/confirm-upload")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(confirmBody("abc123", BASE + "/" + KEY, KEY, "image/jpeg")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("contentHash does not match the uploaded file."));
+
+        verify(mediaHashRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("confirm-upload rejects a publicUrl that is not the object the key names")
+    void confirmUpload_rejectsUrlThatDoesNotMatchKey() throws Exception {
+        bucketHasPhoto();
+
+        mockMvc.perform(post("/api/properties/confirm-upload")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(confirmBody(sha256(PHOTO), BASE + "/properties/someone-elses.jpg", KEY, "image/jpeg")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("publicUrl does not match key."));
+
+        verify(mediaHashRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("confirm-upload rejects a key with no uploaded object behind it")
+    void confirmUpload_rejectsMissingObject() throws Exception {
+        bucketHasPhoto();
+        when(r2StorageService.exists(KEY)).thenReturn(false);
+
+        mockMvc.perform(post("/api/properties/confirm-upload")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(confirmBody(sha256(PHOTO), BASE + "/" + KEY, KEY, "image/jpeg")))
+                .andExpect(status().isBadRequest());
+
+        verify(mediaHashRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("confirm-upload does not add videos to the dedup index")
+    void confirmUpload_doesNotRecordVideos() throws Exception {
+        bucketHasPhoto();
+        when(r2StorageService.exists("properties/clip.mp4")).thenReturn(true);
+
+        mockMvc.perform(post("/api/properties/confirm-upload")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(confirmBody(sha256(PHOTO), BASE + "/properties/clip.mp4",
+                                "properties/clip.mp4", "video/mp4")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recorded").value(false));
+
+        verify(mediaHashRepository, never()).save(any());
+    }
+
+    // ── Listing media must come from our own bucket ─────────────────────────
+
+    @Test
+    @DisplayName("POST /api/properties rejects photos that are not in our bucket")
+    void addProperty_rejectsForeignImageUrl() throws Exception {
+        when(r2StorageService.getPublicBaseUrl()).thenReturn(BASE);
+
+        mockMvc.perform(post("/api/properties")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Sneaky\",\"imageUrls\":[\"https://evil.example.com/x.jpg\"]}"))
+                .andExpect(status().isBadRequest());
+
+        verify(propertyService, never()).addProperty(any(Property.class));
+    }
+
+    @Test
+    @DisplayName("PUT /api/properties/{id} lets old media stay but rejects newly added foreign URLs")
+    void updateProperty_checksOnlyNewMediaUrls() throws Exception {
+        when(r2StorageService.getPublicBaseUrl()).thenReturn(BASE);
+        Property existing = new Property();
+        existing.setId(5L);
+        existing.setOwner(landlord);
+        existing.setStatus("DRAFT");
+        existing.setImageUrls(new java.util.ArrayList<>(java.util.List.of("https://old.example.com/a.jpg")));
+        when(propertyService.getPropertyById(5L)).thenReturn(existing);
+        when(propertyService.updateProperty(any(Long.class), any(Property.class))).thenReturn(existing);
+
+        mockMvc.perform(put("/api/properties/5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Edit\",\"imageUrls\":[\"https://old.example.com/a.jpg\"]}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/properties/5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Edit\",\"imageUrls\":[\"https://old.example.com/a.jpg\","
+                                + "\"https://evil.example.com/b.jpg\"]}"))
+                .andExpect(status().isBadRequest());
+
+        verify(propertyService, times(1)).updateProperty(any(Long.class), any(Property.class));
     }
 
     // ── H2 supplement: addProperty sanitizes reportCount ─────────────────────
