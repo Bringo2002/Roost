@@ -670,19 +670,6 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     }
 
     /**
-     * Where every PUBLISHED listing is, newest first, without loading
-     * entities: the candidate set the For You feed ranks in memory. Unlike
-     * the nearby-facilities backfill this keeps listings with no
-     * coordinates (their latitude and longitude come back null), because the
-     * home feed must not drop them. The caller bounds the set with
-     * {@code pageable} (unsorted: the ORDER BY lives here), which also bounds
-     * the memory one request can use.
-     */
-    @Query("select p.id as id, p.latitude as latitude, p.longitude as longitude "
-            + "from Property p where p.status = 'PUBLISHED' order by p.id desc")
-    List<GeoPoint> findPublishedGeoPoints(Pageable pageable);
-
-    /**
      * GPS-verified listings that have never had a facilities lookup
      * (nearbyFacilities IS NULL). A completed lookup that found nothing is
      * stored as "[]", so it is NOT returned here and isn't re-queried;

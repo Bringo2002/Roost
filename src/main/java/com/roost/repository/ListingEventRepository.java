@@ -1,7 +1,6 @@
 package com.roost.repository;
 
 import com.roost.model.ListingEvent;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -39,58 +38,4 @@ public interface ListingEventRepository extends JpaRepository<ListingEvent, Long
             GROUP BY e.property.id, e.eventType
             """)
     List<EventCount> countByPropertyAndTypeSince(@Param("since") Instant since);
-
-    /** One thing a user did with a listing, and where that listing is. */
-    interface EngagementPoint {
-        Double getLatitude();
-
-        Double getLongitude();
-
-        String getEventType();
-
-        Instant getCreatedAt();
-    }
-
-    /**
-     * A user's most recent actions on listings that have coordinates, newest
-     * first, for working out which areas they are looking in. {@code types}
-     * are {@link com.roost.model.ListingEventType} names; callers leave out
-     * IMPRESSION, which says what was shown, not what the user wanted.
-     * Listings without coordinates are skipped because they cannot place
-     * the user anywhere.
-     *
-     * One joined projection, so reading a user's history never loads
-     * listings one at a time (N+1). The caller bounds the result with
-     * {@code pageable} (an unsorted one: the ORDER BY lives here).
-     */
-    @Query("""
-            SELECT p.latitude AS latitude, p.longitude AS longitude,
-                   e.eventType AS eventType, e.createdAt AS createdAt
-            FROM ListingEvent e JOIN e.property p
-            WHERE e.userId = :userId
-              AND e.createdAt >= :since
-              AND e.eventType IN :types
-              AND p.latitude IS NOT NULL
-              AND p.longitude IS NOT NULL
-            ORDER BY e.createdAt DESC
-            """)
-    List<EngagementPoint> findEngagementPoints(@Param("userId") Long userId,
-                                               @Param("since") Instant since,
-                                               @Param("types") List<String> types,
-                                               Pageable pageable);
-
-    /**
-     * The listings a user has had an IMPRESSION event for since {@code since},
-     * each once, so a feed can show them less than listings the user has not
-     * seen. Ids only: no listing is loaded. Served by the (user_id,
-     * created_at) index.
-     */
-    @Query("""
-            SELECT DISTINCT e.property.id
-            FROM ListingEvent e
-            WHERE e.userId = :userId
-              AND e.eventType = 'IMPRESSION'
-              AND e.createdAt >= :since
-            """)
-    List<Long> findImpressedPropertyIds(@Param("userId") Long userId, @Param("since") Instant since);
 }
