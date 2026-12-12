@@ -26,14 +26,12 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -62,7 +60,6 @@ public class PropertyService {
     private final ApplicationEventPublisher eventPublisher;
     private final GpsReadingPolicy gpsReadingPolicy;
     private final AddressAreaCheck addressAreaCheck;
-    private final ForYouRankingService forYouRankingService;
 
     /** Three distinct people flagging the same listing is enough to pull
      *  it from public view pending an admin look, rather than waiting on
@@ -80,8 +77,7 @@ public class PropertyService {
                             CommunityCheckRepository communityCheckRepository, ApplicationRepository applicationRepository,
                             FirebasePushService firebasePushService, NearbyFacilitiesService nearbyFacilitiesService,
                             PropertyRiskService propertyRiskService, ApplicationEventPublisher eventPublisher,
-                            GpsReadingPolicy gpsReadingPolicy, AddressAreaCheck addressAreaCheck,
-                            ForYouRankingService forYouRankingService) {
+                            GpsReadingPolicy gpsReadingPolicy, AddressAreaCheck addressAreaCheck) {
         this.propertyRepository = propertyRepository;
         this.userRepository = userRepository;
         this.communityCheckRepository = communityCheckRepository;
@@ -94,7 +90,6 @@ public class PropertyService {
         this.eventPublisher = eventPublisher;
         this.gpsReadingPolicy = gpsReadingPolicy;
         this.addressAreaCheck = addressAreaCheck;
-        this.forYouRankingService = forYouRankingService;
     }
 
     /**
@@ -143,38 +138,6 @@ public class PropertyService {
                 ? propertyRepository.findByStatusPublishedPagedSortedByDistance(lat, lng, pageable)
                 : propertyRepository.findByStatusPublishedPaged(pageable);
         return populateRatings(results);
-    }
-
-    /**
-     * One page of the signed-in user's For You feed: PUBLISHED listings ranked by
-     * the areas their activity points at (see {@link ForYouRankingService}).
-     * Falls back to {@link #getAllProperties} when nobody is signed in or the
-     * user has no activity to rank by yet, so the feed is never empty for lack
-     * of history. Only the listings on the requested page are loaded.
-     */
-    public List<Property> getForYouProperties(Long userId, Double lat, Double lng, Pageable pageable) {
-        if (userId == null) {
-            return getAllProperties(lat, lng, pageable);
-        }
-        List<Long> ranked = forYouRankingService.rankedIds(userId, lat, lng, Instant.now());
-        if (ranked.isEmpty()) {
-            return getAllProperties(lat, lng, pageable);
-        }
-        long from = pageable.getOffset();
-        if (from >= ranked.size()) {
-            return List.of();
-        }
-        List<Long> pageIds = ranked.subList((int) from, (int) Math.min(from + pageable.getPageSize(), ranked.size()));
-        Map<Long, Property> byId = propertyRepository.findByIdIn(pageIds).stream()
-                .collect(Collectors.toMap(Property::getId, p -> p));
-        // findByIdIn does not keep the order of the ids, so put the ranking back; a listing
-        // unpublished since it was ranked is dropped.
-        List<Property> page = pageIds.stream()
-                .map(byId::get)
-                .filter(Objects::nonNull)
-                .filter(p -> "PUBLISHED".equals(p.getStatus()))
-                .toList();
-        return populateRatings(page);
     }
 
     /**
