@@ -9,7 +9,10 @@ package com.roost.model;
 public enum ListingEventSource {
     /** The home feed's nearby listings (distance-sorted when location is known, else newest). */
     HOME_NEARBY,
-    /** The home feed's personalised "For You" listings. */
+    /**
+     * Legacy: the removed "For You" home tab. Kept because stored events carry it and
+     * app versions from before the tab was removed still report it.
+     */
     HOME_FOR_YOU,
     /** Search results in the default order. */
     SEARCH,
