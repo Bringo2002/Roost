@@ -156,6 +156,20 @@ public class AdminController {
         return ResponseEntity.ok(Map.of("id", id, "enabled", enabled));
     }
 
+    /** Change a user's role.
+     *  {@code PATCH /api/admin/users/{id}/role} with body {@code {"role": "LANDLORD", "reason": "..."}}.
+     *  The new role applies from the user's next request. The reason is optional, except when granting or
+     *  removing ADMIN. You cannot change your own role, nor demote the only active admin. */
+    @PatchMapping("/users/{id}/role")
+    public ResponseEntity<?> setUserRole(@PathVariable Long id,
+                                         @RequestBody Map<String, String> body,
+                                         @AuthenticationPrincipal User admin) {
+        if (admin == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
+        if (admin.getRole() != Role.ADMIN) return ResponseEntity.status(403).body(Map.of("error", "Admin access required"));
+        User updated = adminUserService.setRole(admin, id, body.get("role"), body.get("reason"));
+        return ResponseEntity.ok(Map.of("id", id, "role", updated.getRole().name()));
+    }
+
     /** Lock or unlock a user account.
      *  {@code PATCH /api/admin/users/{id}/locked} with body {@code {"locked": true}}.
      *  A locked account fails authentication immediately — same Spring Security

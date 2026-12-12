@@ -271,4 +271,126 @@ class AdminUserServiceTest {
 
         verify(userRepository, never()).countActiveAdminsExcept(any());
     }
+
+    // ── changing a role ──────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("changing a role saves it and records USER_ROLE_CHANGED with the role before and after, and the reason")
+    void changesARole() {
+        User result = service.setRole(admin, 42L, "landlord", "  moved to host listings  ");
+
+        assertSame(target, result);
+        assertEquals(Role.LANDLORD, target.getRole());
+        verify(userRepository).save(target);
+        verify(auditService).record(eq(admin), eq(AdminAction.USER_ROLE_CHANGED), eq(42L),
+                eq("moved to host listings"), eq(Map.of("role", "TENANT")), eq(Map.of("role", "LANDLORD")));
+    }
+
+    @Test
+    @DisplayName("moving between tenant and landlord needs no reason")
+    void ordinaryRoleChangesNeedNoReason() {
+        service.setRole(admin, 42L, "LANDLORD", null);
+        service.setRole(admin, 42L, "TENANT", "   ");
+
+        assertEquals(Role.TENANT, target.getRole());
+        verify(auditService).record(eq(admin), eq(AdminAction.USER_ROLE_CHANGED), eq(42L), isNull(),
+                eq(Map.of("role", "TENANT")), eq(Map.of("role", "LANDLORD")));
+    }
+
+    @Test
+    @DisplayName("granting or removing admin access needs a reason")
+    void adminAccessNeedsAReason() {
+        User other = anAdmin(50L);
+        when(userRepository.countActiveAdminsExcept(50L)).thenReturn(1L);
+
+        assertRefused(HttpStatus.BAD_REQUEST, () -> service.setRole(admin, 42L, "ADMIN", null));
+        assertRefused(HttpStatus.BAD_REQUEST, () -> service.setRole(admin, 42L, "ADMIN", "   "));
+        assertRefused(HttpStatus.BAD_REQUEST, () -> service.setRole(admin, 50L, "TENANT", null));
+        assertEquals(Role.TENANT, target.getRole());
+        assertEquals(Role.ADMIN, other.getRole());
+
+        service.setRole(admin, 42L, "ADMIN", "new support lead");
+        assertEquals(Role.ADMIN, target.getRole());
+        service.setRole(admin, 50L, "TENANT", "left the team");
+        assertEquals(Role.TENANT, other.getRole());
+    }
+
+    @Test
+    @DisplayName("an admin cannot change their own role")
+    void cannotChangeYourOwnRole() {
+        when(userRepository.findById(99L)).thenReturn(Optional.of(admin));
+
+        assertRefused(HttpStatus.FORBIDDEN, () -> service.setRole(admin, 99L, "TENANT", "stepping down"));
+        assertEquals(Role.ADMIN, admin.getRole());
+    }
+
+    @Test
+    @DisplayName("giving a user the role they already have is a 400")
+    void sameRoleIsRefused() {
+        assertRefused(HttpStatus.BAD_REQUEST, () -> service.setRole(admin, 42L, "TENANT", null));
+    }
+
+    @Test
+    @DisplayName("a missing or unknown role is a 400, and an unknown role names the valid ones")
+    void badRolesAreRefused() {
+        assertRefused(HttpStatus.BAD_REQUEST, () -> service.setRole(admin, 42L, null, null));
+        assertRefused(HttpStatus.BAD_REQUEST, () -> service.setRole(admin, 42L, "  ", null));
+        ApiException unknown = assertThrows(ApiException.class, () -> service.setRole(admin, 42L, "superuser", null));
+        assertEquals(HttpStatus.BAD_REQUEST, unknown.getStatus());
+        assertTrue(unknown.getMessage().contains("TENANT") && unknown.getMessage().contains("ADMIN"));
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    @DisplayName("a reason longer than the log holds is a 400, before anything changes")
+    void overlongRoleReasonIsRefused() {
+        String reason = "x".repeat(com.roost.model.AdminAuditLog.REASON_MAX_LENGTH + 1);
+
+        assertRefused(HttpStatus.BAD_REQUEST, () -> service.setRole(admin, 42L, "LANDLORD", reason));
+        assertEquals(Role.TENANT, target.getRole());
+    }
+
+    @Test
+    @DisplayName("the only active admin cannot be demoted, but can be once another admin remains")
+    void cannotDemoteTheLastActiveAdmin() {
+        User other = anAdmin(50L);
+        when(userRepository.countActiveAdminsExcept(50L)).thenReturn(0L);
+
+        assertRefused(HttpStatus.CONFLICT, () -> service.setRole(admin, 50L, "TENANT", "left the team"));
+        assertEquals(Role.ADMIN, other.getRole());
+
+        when(userRepository.countActiveAdminsExcept(50L)).thenReturn(1L);
+        service.setRole(admin, 50L, "TENANT", "left the team");
+        assertEquals(Role.TENANT, other.getRole());
+    }
+
+    @Test
+    @DisplayName("an admin who cannot sign in anyway can be demoted, and promoting never consults the count")
+    void lastAdminRuleOnlyProtectsAdminsWhoCanSignIn() {
+        User disabled = anAdmin(50L);
+        disabled.setEnabled(false);
+        when(userRepository.countActiveAdminsExcept(any())).thenReturn(0L);
+
+        service.setRole(admin, 50L, "TENANT", "account was disabled");
+        service.setRole(admin, 42L, "ADMIN", "new support lead");
+
+        assertEquals(Role.TENANT, disabled.getRole());
+        assertEquals(Role.ADMIN, target.getRole());
+        verify(userRepository, never()).countActiveAdminsExcept(any());
+    }
+
+    @Test
+    @DisplayName("an unknown user is a 404")
+    void roleChangeOfAnUnknownUserIsNotFound() {
+        assertRefused(HttpStatus.NOT_FOUND, () -> service.setRole(admin, 7L, "LANDLORD", null));
+    }
+
+    @Test
+    @DisplayName("if recording the change fails the failure is not swallowed, so the change rolls back")
+    void roleChangeFailsClosedWhenTheEntryFails() {
+        doThrow(new IllegalStateException("audit down"))
+                .when(auditService).record(any(), any(), any(), any(), any(), any());
+
+        assertThrows(IllegalStateException.class, () -> service.setRole(admin, 42L, "LANDLORD", null));
+    }
 }

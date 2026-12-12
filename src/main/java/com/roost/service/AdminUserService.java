@@ -1,6 +1,7 @@
 package com.roost.service;
 
 import com.roost.exception.ApiException;
+import com.roost.model.AdminAuditLog;
 import com.roost.model.Role;
 import com.roost.model.User;
 import com.roost.repository.UserRepository;
@@ -21,7 +22,11 @@ import java.util.Map;
  *   <li>an admin cannot disable or lock their own account (403);</li>
  *   <li>nobody can disable or lock the only admin who can still sign in (409).</li>
  * </ul>
- * The count behind the second rule is read, not locked, so two admins removing
+ * Changing a role has its own rules: an admin cannot change their own role (403),
+ * the only active admin cannot be demoted (409), and granting or removing admin
+ * access needs a reason (400).
+ *
+ * <p>The count behind the last-admin rule is read, not locked, so two admins removing
  * each other at the same instant could both pass it. That needs a row lock on the
  * admin accounts and is a known follow-up, not something this class prevents.
  *
@@ -94,6 +99,53 @@ public class AdminUserService {
     }
 
     /**
+     * Changes a user's role. The new role takes effect on the user's next
+     * request: the security filter rebuilds their authorities from the database
+     * every time, so no sign-out is needed. A demoted landlord keeps their
+     * listings but can no longer manage them, because ownership checks require
+     * the landlord role.
+     *
+     * @param admin the admin making the change
+     * @param userId the user to change
+     * @param role the new role, ignoring case: TENANT, LANDLORD or ADMIN
+     * @param reason why, or null; required when granting or removing admin access
+     * @return the saved user
+     * @throws ApiException 400 if the role is missing or unknown, is the one the user already has, the
+     *         reason is too long, or admin access is changed without a reason; 403 if an admin changes
+     *         their own role; 404 if there is no such user; 409 if it would demote the only active admin
+     */
+    public User setRole(User admin, Long userId, String role, String reason) {
+        if (role == null || role.isBlank()) {
+            throw ApiException.badRequest("A role is required.");
+        }
+        Role newRole = AdminUserSearchService.parseRole(role);
+        String why = reason == null || reason.isBlank() ? null : reason.strip();
+        if (why != null && why.length() > AdminAuditLog.REASON_MAX_LENGTH) {
+            throw ApiException.badRequest(
+                    "The reason must be at most " + AdminAuditLog.REASON_MAX_LENGTH + " characters.");
+        }
+
+        User target = find(userId);
+        if (admin.getId() != null && admin.getId().equals(target.getId())) {
+            throw ApiException.forbidden("You can't change your own role.");
+        }
+        Role before = target.getRole() == null ? Role.TENANT : target.getRole(); // as User.getAuthorities reads it
+        if (before == newRole) {
+            throw ApiException.badRequest("The user already has that role.");
+        }
+        if ((before == Role.ADMIN || newRole == Role.ADMIN) && why == null) {
+            throw ApiException.badRequest("A reason is required when granting or removing admin access.");
+        }
+        requireNotTheLastActiveAdmin(target, "demoted");
+
+        target.setRole(newRole);
+        User saved = userRepository.save(target);
+        auditService.record(admin, AdminAction.USER_ROLE_CHANGED, userId, why,
+                Map.of("role", before.name()), Map.of("role", newRole.name()));
+        return saved;
+    }
+
+    /**
      * Refuses a change that would take the admin console away from the person
      * making it, or from everyone.
      *
@@ -104,7 +156,11 @@ public class AdminUserService {
         if (admin.getId() != null && admin.getId().equals(target.getId())) {
             throw ApiException.forbidden("You can't " + verb + " your own account.");
         }
-        // An admin who cannot sign in anyway has no access left to protect.
+        requireNotTheLastActiveAdmin(target, pastTense);
+    }
+
+    /** An admin who cannot sign in anyway has no access left to protect, so only an active admin is checked. */
+    private void requireNotTheLastActiveAdmin(User target, String pastTense) {
         if (target.getRole() == Role.ADMIN && canSignIn(target)
                 && userRepository.countActiveAdminsExcept(target.getId()) == 0) {
             throw ApiException.conflict("That is the only active admin, so it can't be " + pastTense
