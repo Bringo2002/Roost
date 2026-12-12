@@ -202,4 +202,76 @@ class AdminControllerUserStateTest {
 
         verify(userRepository, never()).save(any(User.class));
     }
+
+    // ── changing a role ───────────────────────────────────────────────────────
+
+    private User tenant42() {
+        User t = new User();
+        t.setId(42L);
+        t.setRole(Role.TENANT);
+        when(userRepository.findById(42L)).thenReturn(Optional.of(t));
+        return t;
+    }
+
+    @Test
+    @DisplayName("an admin can change a user's role, and the response says which")
+    void adminChangesARole() throws Exception {
+        loginAs(adminUser);
+        User t = tenant42();
+
+        mockMvc.perform(patch("/api/admin/users/42/role")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("role", "landlord", "reason", "verified landlord"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.role").value("LANDLORD"));
+
+        verify(userRepository).save(any(User.class));
+        org.junit.jupiter.api.Assertions.assertEquals(Role.LANDLORD, t.getRole());
+    }
+
+    @Test
+    @DisplayName("a request with no role is a 400 and nothing is saved")
+    void roleIsRequired() throws Exception {
+        loginAs(adminUser);
+        tenant42();
+
+        mockMvc.perform(patch("/api/admin/users/42/role")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("reason", "because"))))
+                .andExpect(status().isBadRequest());
+
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("an admin changing their own role is a 403 and nothing is saved")
+    void cannotChangeYourOwnRole() throws Exception {
+        loginAs(adminUser);
+        when(userRepository.findById(99L)).thenReturn(Optional.of(adminUser));
+
+        mockMvc.perform(patch("/api/admin/users/99/role")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("role", "TENANT", "reason", "stepping down"))))
+                .andExpect(status().isForbidden());
+
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("a tenant cannot change anyone's role")
+    void nonAdminsCannotChangeRoles() throws Exception {
+        User tenant = new User();
+        tenant.setId(3L);
+        tenant.setRole(Role.TENANT);
+        loginAs(tenant);
+        tenant42();
+
+        mockMvc.perform(patch("/api/admin/users/42/role")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of("role", "ADMIN", "reason", "me please"))))
+                .andExpect(status().isForbidden());
+
+        verify(userRepository, never()).save(any(User.class));
+    }
 }

@@ -75,7 +75,8 @@ public class AdminUserSearchService {
         return "%" + escaped + "%";
     }
 
-    private static Role parseRole(String role) {
+    /** Also used by {@link AdminUserService}, so both read a role the same way and give the same error. */
+    static Role parseRole(String role) {
         if (role == null || role.isBlank()) {
             return null;
         }

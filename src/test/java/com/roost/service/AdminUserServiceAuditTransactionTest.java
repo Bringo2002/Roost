@@ -189,4 +189,49 @@ class AdminUserServiceAuditTransactionTest {
         assertFalse(reload(second).isEnabled());
         assertEquals(1, entriesAbout(second).getTotalElements());
     }
+
+    // ── changing a role, against a real database ─────────────────────────
+
+    @Test
+    @DisplayName("promoting a user commits the new role and its audit entry together")
+    void promotionAndEntryCommitTogether() {
+        service.setRole(admin, target.getId(), "ADMIN", "new support lead");
+
+        assertEquals(Role.ADMIN, reload(target).getRole());
+        AdminAuditLog entry = entriesAbout(target).getContent().get(0);
+        assertEquals("USER_ROLE_CHANGED", entry.getAction());
+        assertEquals("new support lead", entry.getReason());
+        assertEquals("{\"role\":\"TENANT\"}", entry.getBeforeState().replace(" ", ""));
+        assertEquals("{\"role\":\"ADMIN\"}", entry.getAfterState().replace(" ", ""));
+    }
+
+    @Test
+    @DisplayName("when the audit entry cannot be written, the role change is rolled back")
+    void roleChangeRollsBackWhenTheEntryFails() {
+        User ghost = new User();
+        ghost.setId(999_999L);
+        ghost.setEmail("ghost@example.com");
+        ghost.setRole(Role.ADMIN);
+
+        assertThrows(RuntimeException.class,
+                () -> service.setRole(ghost, target.getId(), "LANDLORD", null));
+
+        assertEquals(Role.TENANT, reload(target).getRole());
+        assertEquals(0, entriesAbout(target).getTotalElements());
+    }
+
+    @Test
+    @DisplayName("the only active admin cannot be demoted, and nothing changes")
+    void lastAdminCannotBeDemotedInTheDatabase() {
+        User leaving = saveUser("leaving-admin", Role.ADMIN);
+        leaving.setDeletionScheduledAt(LocalDateTime.now().plusDays(10));
+        userRepository.save(leaving);
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.setRole(leaving, admin.getId(), "TENANT", "left the team"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        assertEquals(Role.ADMIN, reload(admin).getRole());
+        assertEquals(0, entriesAbout(admin).getTotalElements());
+    }
 }
