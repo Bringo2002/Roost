@@ -3,6 +3,7 @@ package com.roost.controller;
 import com.roost.dto.EditMessageRequestDto;
 import com.roost.dto.ReactionRequestDto;
 import com.roost.dto.SendMessageRequestDto;
+import com.roost.exception.ApiException;
 import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Message;
 import com.roost.model.Role;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.test.web.servlet.MockMvc;
@@ -36,6 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -61,7 +64,7 @@ class ChatControllerIntegrationTest {
         mockMvc = MockMvcBuilders.standaloneSetup(new ChatController(chatService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(principalResolver(user))
-                .setMessageConverters(new JacksonJsonHttpMessageConverter())
+                .setMessageConverters(new ByteArrayHttpMessageConverter(), new JacksonJsonHttpMessageConverter())
                 .build();
     }
 
@@ -147,22 +150,59 @@ class ChatControllerIntegrationTest {
     @Test
     @DisplayName("GET /api/chat/history/2 → 200, returns list")
     void getChatHistory_success() throws Exception {
-        when(chatService.getChatHistory(any(), eq(2L), any(), any(), any())).thenReturn(List.of(stubMessage()));
+        when(chatService.getChatHistory(any(), eq(2L), any(), any(), any(), eq(true))).thenReturn(List.of(stubMessage()));
 
         mockMvc.perform(get("/api/chat/history/2"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(100))
+                .andExpect(jsonPath("$[0].hasAttachment").value(false));
+    }
+
+    @Test
+    @DisplayName("GET /api/chat/history/2?inlineAttachments=false → asks the service to leave attachments out")
+    void getChatHistory_withoutInlineAttachments() throws Exception {
+        when(chatService.getChatHistory(any(), eq(2L), any(), any(), any(), eq(false))).thenReturn(List.of(stubMessage()));
+
+        mockMvc.perform(get("/api/chat/history/2").param("inlineAttachments", "false"))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(100));
+
+        verify(chatService).getChatHistory(any(), eq(2L), any(), any(), any(), eq(false));
     }
 
     @Test
     @DisplayName("GET /api/chat/history/2?beforeId=50&limit=10 → query params forwarded")
     void getChatHistory_withParams() throws Exception {
-        when(chatService.getChatHistory(any(), eq(2L), eq(50L), any(), eq(10))).thenReturn(List.of());
+        when(chatService.getChatHistory(any(), eq(2L), eq(50L), any(), eq(10), eq(true))).thenReturn(List.of());
 
         mockMvc.perform(get("/api/chat/history/2").param("beforeId", "50").param("limit", "10"))
                 .andExpect(status().isOk());
 
-        verify(chatService).getChatHistory(any(), eq(2L), eq(50L), any(), eq(10));
+        verify(chatService).getChatHistory(any(), eq(2L), eq(50L), any(), eq(10), eq(true));
+    }
+
+    // ================================================================
+    //  GET /api/chat/{messageId}/attachment
+    // ================================================================
+
+    @Test
+    @DisplayName("GET /api/chat/10/attachment → 200 with the raw bytes as octet-stream")
+    void getAttachment_success() throws Exception {
+        when(chatService.getAttachment(any(), eq(10L))).thenReturn(new byte[] {1, 2, 3});
+
+        mockMvc.perform(get("/api/chat/10/attachment"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_OCTET_STREAM))
+                .andExpect(content().bytes(new byte[] {1, 2, 3}));
+    }
+
+    @Test
+    @DisplayName("GET /api/chat/10/attachment → 404 when the service says not found")
+    void getAttachment_notFound() throws Exception {
+        when(chatService.getAttachment(any(), eq(10L))).thenThrow(ApiException.notFound("Attachment not found"));
+
+        mockMvc.perform(get("/api/chat/10/attachment"))
+                .andExpect(status().isNotFound());
     }
 
     // ================================================================
@@ -365,7 +405,8 @@ class ChatControllerIntegrationTest {
         ChatController controller = new ChatController(chatService);
 
         assertEquals(401, controller.sendMessage(null, new SendMessageRequestDto()).getStatusCode().value());
-        assertEquals(401, controller.getChatHistory(null, 2L, null, null, null).getStatusCode().value());
+        assertEquals(401, controller.getChatHistory(null, 2L, null, null, null, true).getStatusCode().value());
+        assertEquals(401, controller.getAttachment(null, 10L).getStatusCode().value());
         assertEquals(401, controller.getActiveChats(null).getStatusCode().value());
         assertEquals(401, controller.getUnreadCount(null).getStatusCode().value());
         assertEquals(401, controller.markAsRead(null, 2L).getStatusCode().value());

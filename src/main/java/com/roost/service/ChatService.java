@@ -215,6 +215,22 @@ public class ChatService {
      */
     @Transactional(readOnly = true)
     public List<Message> getChatHistory(User user, Long otherUserId, Long beforeId, Long afterId, Integer limit) {
+        return getChatHistory(user, otherUserId, beforeId, afterId, limit, true);
+    }
+
+    /**
+     * Same as {@link #getChatHistory(User, Long, Long, Long, Integer)}, with a
+     * choice about attachments.
+     *
+     * @param inlineAttachments {@code true} downloads every attachment and puts
+     *        its bytes on the message, as older app builds expect.
+     *        {@code false} leaves them out, so the response stays small and
+     *        fast; the client then fetches each one it needs with
+     *        {@link #getAttachment(User, Long)}.
+     */
+    @Transactional(readOnly = true)
+    public List<Message> getChatHistory(User user, Long otherUserId, Long beforeId, Long afterId,
+                                        Integer limit, boolean inlineAttachments) {
         User otherUser = userRepository.findById(otherUserId)
                 .orElseThrow(() -> ApiException.badRequest("User not found"));
 
@@ -240,8 +256,52 @@ public class ChatService {
             Collections.reverse(history);
         }
 
-        decryptAttachments(history);
+        if (inlineAttachments) {
+            decryptAttachments(history);
+        }
         return history;
+    }
+
+    /**
+     * Returns the stored (still encrypted) bytes of one message's attachment.
+     * Only the sender and the recipient can read it, and a message the
+     * caller can no longer see in the conversation (the chat was cleared, or
+     * the other person is blocked) answers "not found", the same as one that
+     * does not exist, so the endpoint reveals nothing about it.
+     *
+     * @param user the caller
+     * @param messageId the message the attachment belongs to
+     * @return the ciphertext, exactly as it was uploaded
+     * @throws ApiException not found, or service unavailable if storage is down
+     */
+    @Transactional(readOnly = true)
+    public byte[] getAttachment(User user, Long messageId) {
+        Message message = messageRepository.findById(messageId)
+                .orElseThrow(() -> ApiException.notFound("Attachment not found"));
+
+        boolean isSender = message.getSender().getId().equals(user.getId());
+        boolean isRecipient = message.getRecipient().getId().equals(user.getId());
+        if ((!isSender && !isRecipient) || !message.hasAttachment()) {
+            throw ApiException.notFound("Attachment not found");
+        }
+
+        User other = isSender ? message.getRecipient() : message.getSender();
+        if (userBlockRepository.existsByBlockerAndBlocked(user, other)) {
+            throw ApiException.notFound("Attachment not found");
+        }
+        Long clearedBeforeId = chatVisibilityRepository.findByUserAndPartner(user, other)
+                .map(ChatVisibility::getClearedBeforeMessageId)
+                .orElse(null);
+        if (clearedBeforeId != null && message.getId() <= clearedBeforeId) {
+            throw ApiException.notFound("Attachment not found");
+        }
+
+        try {
+            return r2StorageService.download(message.getAttachmentStorageKey());
+        } catch (Exception e) {
+            log.warn("attachment.download.failed key={} msgId={}", message.getAttachmentStorageKey(), messageId, e);
+            throw ApiException.serviceUnavailable("The attachment is temporarily unavailable");
+        }
     }
 
     /**
