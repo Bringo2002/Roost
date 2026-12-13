@@ -29,6 +29,7 @@ public class MessageResponseDto {
     private final boolean edited;
     private final LocalDateTime editedAt;
     private final List<MessageReactionResponseDto> reactions;
+    private final boolean hasAttachment;
     private final String attachmentData;
     private final String attachmentNonce;
     private final String attachmentMeta;
@@ -46,6 +47,7 @@ public class MessageResponseDto {
         this.edited = m.isEdited();
         this.editedAt = m.getEditedAt();
         this.reactions = m.getReactions().stream().map(MessageReactionResponseDto::new).toList();
+        this.hasAttachment = m.hasAttachment();
         this.attachmentData = m.getAttachmentData();
         this.attachmentNonce = m.getAttachmentNonce();
         this.attachmentMeta = m.getAttachmentMeta();
@@ -71,6 +73,12 @@ public class MessageResponseDto {
     public boolean isEdited() { return edited; }
     public LocalDateTime getEditedAt() { return editedAt; }
     public List<MessageReactionResponseDto> getReactions() { return reactions; }
+    /**
+     * Whether the message carries an attachment, whether or not its bytes are
+     * inlined in {@link #getAttachmentData()}. Lets a client that asked for
+     * history without inlined attachments know which messages to fetch.
+     */
+    public boolean isHasAttachment() { return hasAttachment; }
     public String getAttachmentData() { return attachmentData; }
     public String getAttachmentNonce() { return attachmentNonce; }
     public String getAttachmentMeta() { return attachmentMeta; }

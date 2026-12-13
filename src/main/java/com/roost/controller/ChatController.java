@@ -9,6 +9,7 @@ import com.roost.dto.SendMessageRequestDto;
 import com.roost.model.User;
 import com.roost.service.ChatService;
 import jakarta.validation.Valid;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -39,9 +40,25 @@ public class ChatController {
                                                           @PathVariable Long userId,
                                                           @RequestParam(required = false) Long beforeId,
                                                           @RequestParam(required = false) Long afterId,
-                                                          @RequestParam(required = false) Integer limit) {
+                                                          @RequestParam(required = false) Integer limit,
+                                                          @RequestParam(defaultValue = "true") boolean inlineAttachments) {
         if (user == null) return ResponseEntity.status(401).build();
-        return ResponseEntity.ok(MessageResponseDto.from(chatService.getChatHistory(user, userId, beforeId, afterId, limit)));
+        return ResponseEntity.ok(MessageResponseDto.from(
+                chatService.getChatHistory(user, userId, beforeId, afterId, limit, inlineAttachments)));
+    }
+
+    /**
+     * Returns one attachment's encrypted bytes. Pairs with
+     * {@code inlineAttachments=false} on the history endpoint: history lists
+     * the messages, and the client fetches each attachment it needs here.
+     */
+    @GetMapping("/{messageId}/attachment")
+    public ResponseEntity<byte[]> getAttachment(@AuthenticationPrincipal User user,
+                                                @PathVariable Long messageId) {
+        if (user == null) return ResponseEntity.status(401).build();
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(chatService.getAttachment(user, messageId));
     }
 
     @GetMapping("/active")
