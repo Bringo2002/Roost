@@ -14,6 +14,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # ------------------------------------------------------------------------------
 # 1. Root Check
 # ------------------------------------------------------------------------------
@@ -95,6 +97,9 @@ chown -R root:roost /etc/roost
 chmod 755 /opt/roost
 chmod 755 /var/log/roost
 chmod 750 /etc/roost
+
+# Keep app.log from growing forever (see roost.logrotate).
+install -m 644 -o root -g root "${SCRIPT_DIR}/roost.logrotate" /etc/logrotate.d/roost
 
 echo "    Directories configured:"
 echo "    - /opt/roost     (owned by roost:roost, 755)"

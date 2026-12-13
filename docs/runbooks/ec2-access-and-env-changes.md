@@ -11,7 +11,7 @@ it. The other runbooks in this folder rely on these procedures.
 | App process | systemd unit `roost` (`sudo systemctl status roost`) |
 | Spring profile | `aws`, set in the unit file (`deploy/aws/roost.service`) |
 | Configuration | `/etc/roost/env`, loaded by systemd as an `EnvironmentFile` |
-| Logs | `/var/log/roost/app.log`, or `sudo journalctl -u roost -n 100` |
+| Logs | `/var/log/roost/app.log` (rotated daily, 14 kept). `sudo journalctl -u roost -n 100` shows only systemd's own start and stop lines |
 
 The env file is read **only when the service starts**. Editing it changes
 nothing until you run `sudo systemctl restart roost`.

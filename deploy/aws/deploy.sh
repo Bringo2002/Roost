@@ -64,6 +64,9 @@ echo "--> Setting ownership and permissions (roost:roost, 644)..."
 chown roost:roost "${TARGET_JAR}"
 chmod 644 "${TARGET_JAR}"
 
+# Keep the log rotation rule current (a no-op when it is unchanged).
+install -m 644 -o root -g root "${SCRIPT_DIR}/roost.logrotate" /etc/logrotate.d/roost
+
 # ------------------------------------------------------------------------------
 # 4. Restart Service
 # ------------------------------------------------------------------------------
