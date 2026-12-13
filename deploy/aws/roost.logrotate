@@ -1,0 +1,20 @@
+# Rotation for the Roost application log (installed to /etc/logrotate.d/roost).
+#
+# systemd appends stdout and stderr to this file and keeps the file open, so
+# a rename would leave the app writing to the rotated copy. copytruncate
+# copies the file and empties it in place instead; the app keeps writing to
+# the same file with nothing missed beyond a line or two at the moment of
+# the copy.
+#
+# Rotates daily, or sooner if the file passes 100M, and keeps 14 compressed
+# files (a fortnight at most).
+/var/log/roost/app.log {
+    daily
+    maxsize 100M
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
