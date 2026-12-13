@@ -1,9 +1,7 @@
 package com.roost.service;
 
 import com.roost.model.Property;
-import com.roost.repository.PropertyRepository;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.AbstractMap;
@@ -33,14 +31,14 @@ import java.util.function.Predicate;
 @Service
 public class RentEstimateService {
 
-    private static final int MAX_COMPARABLES = 100;
-    private static final double COMPARABLE_RADIUS_KM = 2.0;
-    private static final int MIN_COMPARABLES_REQUIRED = 3;
 
-    private final PropertyRepository propertyRepository;
+    private final ComparableListingFinder comparableFinder;
+    private final double comparableRadiusKm;
 
-    public RentEstimateService(PropertyRepository propertyRepository) {
-        this.propertyRepository = propertyRepository;
+    public RentEstimateService(ComparableListingFinder comparableFinder,
+                               @Value("${risk.comparable-radius-km:2.0}") double comparableRadiusKm) {
+        this.comparableFinder = comparableFinder;
+        this.comparableRadiusKm = comparableRadiusKm;
     }
 
     public record ValueDriver(String label, String impact, boolean isPositive) {}
@@ -59,7 +57,7 @@ public class RentEstimateService {
      *  Data" state rather than fabricating a range from 1-2 listings. */
     public RentEstimate estimate(Property property) {
         List<Property> comps = findComparables(property);
-        if (comps.size() < MIN_COMPARABLES_REQUIRED) {
+        if (comps.size() < ComparableListingFinder.MIN_COMPARABLES) {
             return null;
         }
 
@@ -92,21 +90,7 @@ public class RentEstimateService {
     }
 
     private List<Property> findComparables(Property property) {
-        long excludeId = property.getId() != null ? property.getId() : -1L;
-        Pageable cap = PageRequest.of(0, MAX_COMPARABLES);
-
-        Double lat = property.getLatitude();
-        Double lng = property.getLongitude();
-        if (lat != null && lng != null) {
-            List<Property> byDistance = propertyRepository.findComparablePropertiesByDistance(
-                    property.getHouseType(), property.getBedrooms(), lat, lng, COMPARABLE_RADIUS_KM, excludeId, cap);
-            if (byDistance.size() >= MIN_COMPARABLES_REQUIRED) {
-                return byDistance;
-            }
-        }
-
-        return propertyRepository.findComparableProperties(
-                property.getHouseType(), property.getBedrooms(), property.getLocation(), excludeId, cap);
+        return comparableFinder.find(property, comparableRadiusKm, ComparableListingFinder.MAX_COMPARABLES);
     }
 
     /** Linear-interpolation percentile, matching the standard
