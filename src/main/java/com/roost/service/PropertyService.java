@@ -21,7 +21,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,6 +59,7 @@ public class PropertyService {
     private final ApplicationEventPublisher eventPublisher;
     private final GpsReadingPolicy gpsReadingPolicy;
     private final AddressAreaCheck addressAreaCheck;
+    private final ComparableListingFinder comparableListingFinder;
 
     /** Three distinct people flagging the same listing is enough to pull
      *  it from public view pending an admin look, rather than waiting on
@@ -77,7 +77,8 @@ public class PropertyService {
                             CommunityCheckRepository communityCheckRepository, ApplicationRepository applicationRepository,
                             FirebasePushService firebasePushService, NearbyFacilitiesService nearbyFacilitiesService,
                             PropertyRiskService propertyRiskService, ApplicationEventPublisher eventPublisher,
-                            GpsReadingPolicy gpsReadingPolicy, AddressAreaCheck addressAreaCheck) {
+                            GpsReadingPolicy gpsReadingPolicy, AddressAreaCheck addressAreaCheck,
+                            ComparableListingFinder comparableListingFinder) {
         this.propertyRepository = propertyRepository;
         this.userRepository = userRepository;
         this.communityCheckRepository = communityCheckRepository;
@@ -90,6 +91,7 @@ public class PropertyService {
         this.eventPublisher = eventPublisher;
         this.gpsReadingPolicy = gpsReadingPolicy;
         this.addressAreaCheck = addressAreaCheck;
+        this.comparableListingFinder = comparableListingFinder;
     }
 
     /**
@@ -1180,36 +1182,18 @@ public class PropertyService {
 
     private static final int MAX_SIMILAR = 8;
     private static final double SIMILAR_RADIUS_KM = 3.0;
-    private static final int MIN_SIMILAR_REQUIRED = 3;
 
     /**
      * "Similar listings" for the property detail page -- same house
      * type and bedroom count, near this listing, excluding itself.
-     * Reuses the comparable-property queries built for
-     * RentEstimateService, and the same distance-first /
-     * location-string-fallback shape: a GPS radius search is the more
-     * accurate signal when both listings have coordinates, but only
-     * trusted here if it clears MIN_SIMILAR_REQUIRED -- otherwise this
-     * falls back to matching on the exact location string, the same
-     * tradeoff findAverageComparablePrice's doc describes (only finds
-     * comparables when location text matches exactly, a known
-     * limitation of the fallback path specifically).
+     * Uses the same comparable-listings definition as the fair-price
+     * line and the market estimate (same country, recently confirmed;
+     * see {@link ComparableListingFinder}), so a tenant is never shown
+     * as "similar" a listing the price comparison ignored. Nearest
+     * first; falls back to the same location text when fewer than three
+     * are found nearby.
      */
     public List<Property> getSimilarProperties(Long id) {
-        Property property = getPropertyById(id);
-        Pageable cap = PageRequest.of(0, MAX_SIMILAR);
-
-        Double lat = property.getLatitude();
-        Double lng = property.getLongitude();
-        if (lat != null && lng != null) {
-            List<Property> byDistance = propertyRepository.findComparablePropertiesByDistance(
-                    property.getHouseType(), property.getBedrooms(), lat, lng, SIMILAR_RADIUS_KM, id, cap);
-            if (byDistance.size() >= MIN_SIMILAR_REQUIRED) {
-                return byDistance;
-            }
-        }
-
-        return propertyRepository.findComparableProperties(
-                property.getHouseType(), property.getBedrooms(), property.getLocation(), id, cap);
+        return comparableListingFinder.find(getPropertyById(id), SIMILAR_RADIUS_KM, MAX_SIMILAR);
     }
 }

@@ -123,110 +123,62 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     List<Property> findPendingDocumentReview();
 
     /**
-     * Average price among published listings with the same house type,
-     * bedroom count, and location string -- the comparable set used to
-     * decide whether a given listing's price is a "too good to be true"
-     * outlier (see PropertyRiskService). Uses plain AVG rather than a
-     * true median (which JPQL doesn't support portably) -- a reasonable
-     * v1 tradeoff; the location match is exact-string, so it only finds
-     * comparables when listings share identical location text, which is
-     * a known limitation worth revisiting if location data turns out to
-     * be too inconsistent for this to fire in practice. Returns null
-     * when there are no comparables, not zero.
-     */
-    @Query("SELECT AVG(p.price) FROM Property p WHERE p.status = 'PUBLISHED' " +
-           "AND p.houseType = :houseType AND p.bedrooms = :bedrooms " +
-           "AND p.location = :location AND p.id <> :excludeId")
-    Double findAverageComparablePrice(
-            @Param("houseType") String houseType,
-            @Param("bedrooms") int bedrooms,
-            @Param("location") String location,
-            @Param("excludeId") Long excludeId);
-
-    /** Sample size behind findAverageComparablePrice -- same WHERE
-     *  clause, used so the "fair price?" UI can say how many listings
-     *  the comparison is actually based on. */
-    @Query("SELECT COUNT(p) FROM Property p WHERE p.status = 'PUBLISHED' " +
-           "AND p.houseType = :houseType AND p.bedrooms = :bedrooms " +
-           "AND p.location = :location AND p.id <> :excludeId")
-    int countComparableProperties(
-            @Param("houseType") String houseType,
-            @Param("bedrooms") int bedrooms,
-            @Param("location") String location,
-            @Param("excludeId") Long excludeId);
-
-    /**
-     * GPS-distance version of findAverageComparablePrice -- fixes the
-     * exact-string location matching limitation noted above by finding
-     * comparables within [radiusKm] of (lat, lng) instead. Used
-     * whenever the subject property has coordinates pinned; the
-     * string-match version above remains the fallback for the many
-     * properties that don't yet (see PropertyRiskService, which tries
-     * this first and falls back). Only matches other properties that
-     * themselves have coordinates, same reasoning as
-     * findByStatusPublishedPagedSortedByDistance.
-     */
-    @Query("SELECT AVG(p.price) FROM Property p WHERE p.status = 'PUBLISHED' " +
-           "AND p.houseType = :houseType AND p.bedrooms = :bedrooms " +
-           "AND p.id <> :excludeId AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL " +
-           "AND (6371 * acos(cos(radians(:lat)) * cos(radians(p.latitude)) * " +
-           "cos(radians(p.longitude) - radians(:lng)) + " +
-           "sin(radians(:lat)) * sin(radians(p.latitude)))) <= :radiusKm")
-    Double findAverageComparablePriceByDistance(
-            @Param("houseType") String houseType,
-            @Param("bedrooms") int bedrooms,
-            @Param("lat") double lat,
-            @Param("lng") double lng,
-            @Param("radiusKm") double radiusKm,
-            @Param("excludeId") Long excludeId);
-
-    /** Sample size behind findAverageComparablePriceByDistance -- same
-     *  WHERE clause, same reasoning as countComparableProperties. */
-    @Query("SELECT COUNT(p) FROM Property p WHERE p.status = 'PUBLISHED' " +
-           "AND p.houseType = :houseType AND p.bedrooms = :bedrooms " +
-           "AND p.id <> :excludeId AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL " +
-           "AND (6371 * acos(cos(radians(:lat)) * cos(radians(p.latitude)) * " +
-           "cos(radians(p.longitude) - radians(:lng)) + " +
-           "sin(radians(:lat)) * sin(radians(p.latitude)))) <= :radiusKm")
-    int countComparablePropertiesByDistance(
-            @Param("houseType") String houseType,
-            @Param("bedrooms") int bedrooms,
-            @Param("lat") double lat,
-            @Param("lng") double lng,
-            @Param("radiusKm") double radiusKm,
-            @Param("excludeId") Long excludeId);
-
-    /**
-     * Entity-returning counterparts of the two queries above, for
-     * RentEstimateService -- that needs the actual comparable listings
-     * (to check each one's amenity flags for value-driver analysis),
-     * not just aggregate price stats. Capped via [pageable] since an
-     * unbounded comparable set in a dense area could otherwise pull
-     * an unreasonable number of full entities into memory for what's
-     * an internal computation step, not a user-facing list.
+     * Published listings that could be compared with one another on price:
+     * the same house type and bedroom count, in the same country, and
+     * recent enough that the price is still what the landlord is asking.
+     * This is the single definition of "comparable" behind the fair-price
+     * line, the market estimate, the below-market flag and the similar
+     * listings list (see ComparableListingFinder); the two methods differ
+     * only in how "nearby" is decided.
+     *
+     * <p>Rows saved before these columns existed can hold NULLs, so a NULL
+     * country is read as "KE" (the entity's own default) and a listing with
+     * no date at all is kept rather than dropped. The recency date is the
+     * last time the landlord confirmed or edited the listing, falling back
+     * to when it was listed.
      */
     @Query("SELECT p FROM Property p WHERE p.status = 'PUBLISHED' " +
            "AND p.houseType = :houseType AND p.bedrooms = :bedrooms " +
-           "AND p.location = :location AND p.id <> :excludeId")
-    List<Property> findComparableProperties(
+           "AND COALESCE(p.country, 'KE') = :country " +
+           "AND p.location = :location AND p.id <> :excludeId " +
+           "AND (COALESCE(p.lastConfirmedAt, p.listedAt) IS NULL " +
+           "OR COALESCE(p.lastConfirmedAt, p.listedAt) >= :since)")
+    List<Property> findComparablesByLocation(
             @Param("houseType") String houseType,
             @Param("bedrooms") int bedrooms,
+            @Param("country") String country,
             @Param("location") String location,
+            @Param("since") LocalDateTime since,
             @Param("excludeId") Long excludeId,
             Pageable pageable);
 
+    /**
+     * The same comparable set as {@link #findComparablesByLocation}, for
+     * listings inside a latitude/longitude box. The box is only a cheap
+     * pre-filter on plain columns: the caller measures the real distance
+     * and discards the corners. The distance is deliberately not computed
+     * in SQL: the usual {@code acos(cos*cos*cos + sin*sin)} form can round
+     * to just above 1 for two listings pinned on the same spot (units in
+     * one building), and Postgres answers that with "input is out of
+     * range", which would fail the whole detail page.
+     */
     @Query("SELECT p FROM Property p WHERE p.status = 'PUBLISHED' " +
            "AND p.houseType = :houseType AND p.bedrooms = :bedrooms " +
-           "AND p.id <> :excludeId AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL " +
-           "AND (6371 * acos(cos(radians(:lat)) * cos(radians(p.latitude)) * " +
-           "cos(radians(p.longitude) - radians(:lng)) + " +
-           "sin(radians(:lat)) * sin(radians(p.latitude)))) <= :radiusKm")
-    List<Property> findComparablePropertiesByDistance(
+           "AND COALESCE(p.country, 'KE') = :country " +
+           "AND p.id <> :excludeId " +
+           "AND p.latitude BETWEEN :minLat AND :maxLat " +
+           "AND p.longitude BETWEEN :minLng AND :maxLng " +
+           "AND (COALESCE(p.lastConfirmedAt, p.listedAt) IS NULL " +
+           "OR COALESCE(p.lastConfirmedAt, p.listedAt) >= :since)")
+    List<Property> findComparablesInBox(
             @Param("houseType") String houseType,
             @Param("bedrooms") int bedrooms,
-            @Param("lat") double lat,
-            @Param("lng") double lng,
-            @Param("radiusKm") double radiusKm,
+            @Param("country") String country,
+            @Param("minLat") double minLat,
+            @Param("maxLat") double maxLat,
+            @Param("minLng") double minLng,
+            @Param("maxLng") double maxLng,
+            @Param("since") LocalDateTime since,
             @Param("excludeId") Long excludeId,
             Pageable pageable);
 
