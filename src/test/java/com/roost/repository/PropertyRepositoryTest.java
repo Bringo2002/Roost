@@ -722,4 +722,84 @@ class PropertyRepositoryTest {
         assertTrue(statements <= 6,
                 "expected a small, row-count-independent number of statements, got " + statements);
     }
+
+    // ── distance formula edge cases ─────────────────────────────────────────
+
+    // A point whose old acos(cos*cos*cos + sin*sin) distance to ITSELF rounds
+    // to just above 1.0 in double arithmetic (checked: 1.0000000000000002), so
+    // Postgres rejected the query with "input is out of range". Roughly 6% of
+    // coordinates around Nairobi behave like this.
+    private static final double ROUNDING_LAT = -1.3994;
+    private static final double ROUNDING_LNG = 36.8;
+
+    private Property listingPinnedAt(String title, double lat, double lng) {
+        Property p = publishedListingWithOwnerAndCollections(owner, title);
+        p.setLatitude(lat);
+        p.setLongitude(lng);
+        return p;
+    }
+
+    @Test
+    @DisplayName("findNearby: a search from the exact spot a listing is pinned finds it instead of failing")
+    void findNearby_fromTheListingsOwnPin() {
+        listingPinnedAt("right-here", ROUNDING_LAT, ROUNDING_LNG);
+        listingPinnedAt("one-km-north", ROUNDING_LAT + 0.009, ROUNDING_LNG);
+        flushAndClear();
+
+        double latDelta = 5 / 111.0;
+        double lngDelta = 5 / (111.0 * Math.cos(Math.toRadians(ROUNDING_LAT)));
+        List<Property> results = propertyRepository.findNearby(
+                ROUNDING_LAT, ROUNDING_LNG, 5,
+                ROUNDING_LAT - latDelta, ROUNDING_LAT + latDelta,
+                ROUNDING_LNG - lngDelta, ROUNDING_LNG + lngDelta,
+                PageRequest.of(0, 10));
+
+        assertEquals(List.of("right-here", "one-km-north"), titles(results));
+    }
+
+    @Test
+    @DisplayName("filterPropertiesSortedByDistance: a search from the exact spot a listing is pinned finds it instead of failing")
+    void filterSortedByDistance_fromTheListingsOwnPin() {
+        listingPinnedAt("right-here", ROUNDING_LAT, ROUNDING_LNG);
+        listingPinnedAt("one-km-north", ROUNDING_LAT + 0.009, ROUNDING_LNG);
+        flushAndClear();
+
+        List<Property> results = propertyRepository.filterPropertiesSortedByDistance(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                ROUNDING_LAT, ROUNDING_LNG,
+                null, null, null, null,
+                PageRequest.of(0, 10));
+
+        assertEquals(List.of("right-here", "one-km-north"), titles(results));
+    }
+
+    @Test
+    @DisplayName("findByStatusPublishedPagedSortedByDistance: from the exact spot a listing is pinned, that listing comes first")
+    void feedSortedByDistance_fromTheListingsOwnPin() {
+        listingPinnedAt("one-km-north", ROUNDING_LAT + 0.009, ROUNDING_LNG);
+        listingPinnedAt("right-here", ROUNDING_LAT, ROUNDING_LNG);
+        flushAndClear();
+
+        List<Property> results = propertyRepository.findByStatusPublishedPagedSortedByDistance(
+                ROUNDING_LAT, ROUNDING_LNG, PageRequest.of(0, 10));
+
+        assertEquals(List.of("right-here", "one-km-north"), titles(results));
+    }
+
+    @Test
+    @DisplayName("findByStatusPublishedPagedSortedByDistance: nearest first, and a listing with no pin is kept, last")
+    void feedSortedByDistance_ordersNearestFirstAndKeepsUnpinnedLast() {
+        // Saved in scrambled order so the result can't just be insertion order.
+        publishedListingNearNairobi(owner, "three-km", 0.027, 0);
+        publishedListingWithOwnerAndCollections(owner, "no-pin");
+        publishedListingNearNairobi(owner, "one-km", 0.009, 0);
+        publishedListingNearNairobi(owner, "two-km", 0.018, 0);
+        flushAndClear();
+
+        List<Property> results = propertyRepository.findByStatusPublishedPagedSortedByDistance(
+                -1.2921, 36.8219, PageRequest.of(0, 10));
+
+        assertEquals(List.of("one-km", "two-km", "three-km", "no-pin"), titles(results));
+    }
 }
