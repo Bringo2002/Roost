@@ -1,7 +1,7 @@
 package com.roost.repository;
 
+import com.roost.testsupport.MigratedDatabases;
 import com.roost.testsupport.SharedPostgres;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -30,17 +30,8 @@ class MajorRoadMigrationTest {
             + "start_lat, start_lng, end_lat, end_lng, min_lat, max_lat, min_lng, max_lng";
 
     private Connection migratedDatabase(String name) throws SQLException {
-        try (Connection admin = DriverManager.getConnection(
-                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-             Statement statement = admin.createStatement()) {
-            statement.execute("CREATE DATABASE " + name);
-        }
-        String url = postgres.getJdbcUrl().replaceFirst("/[^/?]+(?=\\?|$)", "/" + name);
-        Flyway.configure()
-                .dataSource(url, postgres.getUsername(), postgres.getPassword())
-                .load()
-                .migrate();
-        return DriverManager.getConnection(url, postgres.getUsername(), postgres.getPassword());
+        return DriverManager.getConnection(
+                MigratedDatabases.create(name), postgres.getUsername(), postgres.getPassword());
     }
 
     /** A short stretch of Thika Road near Muthaiga; individual tests change what they are testing. */
