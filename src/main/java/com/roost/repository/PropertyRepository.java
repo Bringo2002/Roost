@@ -210,9 +210,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
      */
     @Query("SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE p.status = 'PUBLISHED' " +
            "ORDER BY (CASE WHEN p.latitude IS NULL OR p.longitude IS NULL THEN 999999 ELSE " +
-           "(6371 * acos(cos(radians(:lat)) * cos(radians(p.latitude)) * " +
-           "cos(radians(p.longitude) - radians(:lng)) + " +
-           "sin(radians(:lat)) * sin(radians(p.latitude)))) END) ASC")
+           GeoSql.DISTANCE_KM + " END) ASC")
     List<Property> findByStatusPublishedPagedSortedByDistance(
             @Param("lat") double lat,
             @Param("lng") double lng,
@@ -233,7 +231,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
      * The lat/lng BETWEEN bounds are a cheap square-shaped pre-filter
      * (computed in PropertyService.getNearby, always a superset of the
      * true circle) applied before the expensive trig distance calc, so
-     * rows well outside the search radius never reach acos/cos/sin at
+     * rows well outside the search radius never reach the trig distance at
      * all. The trig expression itself still runs twice per remaining
      * row (WHERE + ORDER BY) -- JPQL can't alias it for reuse without
      * switching this off entities onto a DTO/tuple projection -- but
@@ -252,12 +250,8 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
            "p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND " +
            "p.latitude BETWEEN :minLat AND :maxLat AND " +
            "p.longitude BETWEEN :minLng AND :maxLng AND " +
-           "(6371 * acos(cos(radians(:lat)) * cos(radians(p.latitude)) * " +
-           "cos(radians(p.longitude) - radians(:lng)) + " +
-           "sin(radians(:lat)) * sin(radians(p.latitude)))) < :radiusKm " +
-           "ORDER BY (6371 * acos(cos(radians(:lat)) * cos(radians(p.latitude)) * " +
-           "cos(radians(p.longitude) - radians(:lng)) + " +
-           "sin(radians(:lat)) * sin(radians(p.latitude)))) ASC, p.id ASC")
+           GeoSql.DISTANCE_KM + " < :radiusKm " +
+           "ORDER BY " + GeoSql.DISTANCE_KM + " ASC, p.id ASC")
     List<Property> findNearby(@Param("lat") double lat,
                                @Param("lng") double lng,
                                @Param("radiusKm") double radiusKm,
@@ -583,10 +577,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
               LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
               EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token6 AS string), '%'))
           ))
-          ORDER BY (6371 * acos(cos(radians(:lat)) * cos(radians(p.latitude)) *
-          cos(radians(p.longitude) - radians(:lng)) +
-          sin(radians(:lat)) * sin(radians(p.latitude)))) ASC, p.id ASC
-          """)
+          """ + "ORDER BY " + GeoSql.DISTANCE_KM + " ASC, p.id ASC")
     List<Property> filterPropertiesSortedByDistance(
             @Param("houseType") String houseType,
             @Param("minPrice") Double minPrice,
