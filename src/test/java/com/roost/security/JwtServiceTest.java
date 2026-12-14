@@ -1,5 +1,6 @@
 package com.roost.security;
 
+import com.nimbusds.jwt.SignedJWT;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.userdetails.User;
@@ -7,11 +8,13 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -108,5 +111,63 @@ class JwtServiceTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.generateToken(user));
 
         assertTrue(ex.getMessage().contains("not valid base64"));
+    }
+
+    private static JwtService serviceWithValidSecret() {
+        JwtService service = new JwtService();
+        ReflectionTestUtils.setField(service, "secretKey", VALID_SECRET);
+        service.initKey();
+        return service;
+    }
+
+    private static com.roost.model.User account(Long id) {
+        com.roost.model.User account = new com.roost.model.User();
+        account.setId(id);
+        account.setEmail("tenant@example.com");
+        return account;
+    }
+
+    @Test
+    @DisplayName("a token for an account carries its database id as the uid claim")
+    void generateToken_account_carriesUidClaim() throws ParseException {
+        JwtService service = serviceWithValidSecret();
+
+        String token = service.generateToken(account(42L));
+
+        assertEquals(Long.valueOf(42L), SignedJWT.parse(token).getJWTClaimsSet().getLongClaim("uid"));
+        assertEquals("tenant@example.com", service.extractUsername(token));
+    }
+
+    @Test
+    @DisplayName("the uid claim never contains the email")
+    void generateToken_account_uidIsNotPersonalData() throws ParseException {
+        JwtService service = serviceWithValidSecret();
+
+        String token = service.generateToken(account(42L));
+
+        Object uid = SignedJWT.parse(token).getJWTClaimsSet().getClaim("uid");
+        assertFalse(String.valueOf(uid).contains("@"));
+    }
+
+    @Test
+    @DisplayName("an account that has no id yet gets a token without a uid claim")
+    void generateToken_accountWithoutId_hasNoUidClaim() throws ParseException {
+        JwtService service = serviceWithValidSecret();
+
+        String token = service.generateToken(account(null));
+
+        assertNull(SignedJWT.parse(token).getJWTClaimsSet().getClaim("uid"));
+    }
+
+    @Test
+    @DisplayName("other kinds of user details get a token without a uid claim")
+    void generateToken_otherUserDetails_hasNoUidClaim() throws ParseException {
+        JwtService service = serviceWithValidSecret();
+        UserDetails other = User.withUsername("tenant@example.com").password("x").authorities("USER").build();
+
+        String token = service.generateToken(other);
+
+        assertNull(SignedJWT.parse(token).getJWTClaimsSet().getClaim("uid"));
+        assertTrue(service.isTokenValid(token, other));
     }
 }
