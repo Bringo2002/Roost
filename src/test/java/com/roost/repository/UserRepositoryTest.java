@@ -222,4 +222,19 @@ class UserRepositoryTest {
                 firstPage.getContent().stream().map(User::getId).toList());
         assertEquals(List.of(first.getId()), secondPage.getContent().stream().map(User::getId).toList());
     }
+
+    @Test
+    @DisplayName("registering a push token clears it from every other account")
+    void deviceTokenBelongsToOneAccount() {
+        String token = token();
+        User first = user("first" + token + "@example.com");
+        first.setDeviceToken("device-" + token);
+        first = userRepository.saveAndFlush(first);
+        User second = saved("Second " + token, "second" + token + "@example.com", Role.TENANT);
+
+        int cleared = userRepository.clearDeviceTokenFromOtherUsers("device-" + token, second.getId());
+
+        assertEquals(1, cleared);
+        assertEquals(null, userRepository.findById(first.getId()).orElseThrow().getDeviceToken());
+    }
 }

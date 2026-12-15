@@ -79,6 +79,14 @@ public class UserController {
         return ResponseEntity.ok(Map.of("status", "ok"));
     }
 
+    /** Unregisters this device's push token (the app calls this on logout). */
+    @DeleteMapping("/me/fcm-token")
+    public ResponseEntity<Map<String, String>> clearDeviceToken(@AuthenticationPrincipal User user) {
+        if (user == null) return ResponseEntity.status(401).build();
+        userService.clearDeviceToken(user);
+        return ResponseEntity.ok(Map.of("status", "ok"));
+    }
+
     /**
      * Verifies a Firebase phone-auth ID token the client obtained after
      * completing the SMS OTP flow, and marks the phone verified.
