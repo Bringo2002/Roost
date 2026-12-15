@@ -6,6 +6,7 @@ import com.roost.model.User;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -24,6 +25,20 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     /** Listers at the given identity stage, oldest account first. */
     List<User> findByIdentityStatusOrderByIdAsc(IdentityStatus status);
+
+    /**
+     * An FCM token identifies one physical install, so it may belong to one
+     * account at a time. Called when a token is registered, so that a device
+     * that was previously signed in as someone else stops receiving that
+     * person's pushes.
+     *
+     * @param token the token being registered
+     * @param userId the account that now owns it, which is left alone
+     * @return how many other accounts had it cleared
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update User u set u.deviceToken = null where u.deviceToken = :token and u.id <> :userId")
+    int clearDeviceTokenFromOtherUsers(@Param("token") String token, @Param("userId") Long userId);
 
     /**
      * How many admins other than {@code excludedId} could still sign in and

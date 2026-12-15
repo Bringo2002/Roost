@@ -67,7 +67,16 @@ public class UserService {
         if (token.length() > MAX_DEVICE_TOKEN_LENGTH) {
             throw ApiException.badRequest("fcmToken is too long");
         }
-        user.setDeviceToken(token.trim());
+        String trimmed = token.trim();
+        // One device, one account: drop this token from anyone else first.
+        userRepository.clearDeviceTokenFromOtherUsers(trimmed, user.getId());
+        user.setDeviceToken(trimmed);
+        userRepository.save(user);
+    }
+
+    /** Called on logout so this device stops receiving the account's pushes. */
+    public void clearDeviceToken(User user) {
+        user.setDeviceToken(null);
         userRepository.save(user);
     }
 

@@ -38,17 +38,20 @@ import java.util.Map;
 public class GeminiSearchIntentService {
 
     private static final String ENDPOINT_TEMPLATE =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=%s";
+            "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
 
     private final String apiKey;
+    private final String model;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(REQUEST_TIMEOUT)
             .build();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public GeminiSearchIntentService(@Value("${gemini.api-key:}") String apiKey) {
+    public GeminiSearchIntentService(@Value("${gemini.api-key:}") String apiKey,
+            @Value("${gemini.model:gemini-3.5-flash}") String model) {
         this.apiKey = apiKey;
+        this.model = model;
     }
 
     /**
@@ -67,7 +70,8 @@ public class GeminiSearchIntentService {
             String requestBody = buildRequestBody(query);
 
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(String.format(ENDPOINT_TEMPLATE, apiKey)))
+                    .uri(URI.create(String.format(ENDPOINT_TEMPLATE, model)))
+                    .header("x-goog-api-key", apiKey)
                     .timeout(REQUEST_TIMEOUT)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))

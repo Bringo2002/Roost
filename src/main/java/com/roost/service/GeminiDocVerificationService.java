@@ -44,17 +44,20 @@ import java.util.Set;
 public class GeminiDocVerificationService {
 
     private static final String ENDPOINT_TEMPLATE =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=%s";
+            "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
 
     private final String apiKey;
+    private final String model;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(REQUEST_TIMEOUT)
             .build();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public GeminiDocVerificationService(@Value("${gemini.api-key:}") String apiKey) {
+    public GeminiDocVerificationService(@Value("${gemini.api-key:}") String apiKey,
+            @Value("${gemini.model:gemini-3.5-flash}") String model) {
         this.apiKey = apiKey;
+        this.model = model;
     }
 
     /**
@@ -76,10 +79,11 @@ public class GeminiDocVerificationService {
 
         try {
             String base64Image = Base64.getEncoder().encodeToString(imageBytes);
-            String requestBody = buildRequestBody(base64Image, declaredDocType, landlordName);
+            String requestBody = buildRequestBody(base64Image, detectMimeType(imageBytes), declaredDocType, landlordName);
 
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(String.format(ENDPOINT_TEMPLATE, apiKey)))
+                    .uri(URI.create(String.format(ENDPOINT_TEMPLATE, model)))
+                    .header("x-goog-api-key", apiKey)
                     .timeout(REQUEST_TIMEOUT)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
@@ -102,7 +106,18 @@ public class GeminiDocVerificationService {
      * (Flash model, cached system instruction, schema-enforced JSON
      * output) the original implementation was deliberately built around.
      */
-    private String buildRequestBody(String base64Image, String declaredDocType, String landlordName) throws Exception {
+    /** Labels the upload by its leading bytes; defaults to JPEG, the app's usual format. */
+    static String detectMimeType(byte[] bytes) {
+        if (bytes.length >= 8 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
+            return "image/png";
+        }
+        if (bytes.length >= 4 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F') {
+            return "application/pdf";
+        }
+        return "image/jpeg";
+    }
+
+    private String buildRequestBody(String base64Image, String mimeType, String declaredDocType, String landlordName) throws Exception {
         ObjectNode root = objectMapper.createObjectNode();
 
         ObjectNode systemInstruction = root.putObject("systemInstruction");
@@ -119,7 +134,7 @@ public class GeminiDocVerificationService {
 
         ObjectNode inlineDataPart = userParts.addObject();
         ObjectNode inlineData = inlineDataPart.putObject("inlineData");
-        inlineData.put("mimeType", "image/jpeg");
+        inlineData.put("mimeType", mimeType);
         inlineData.put("data", base64Image);
 
         String prompt = "Declared Document Type: " + declaredDocType + "\n" +

@@ -34,6 +34,9 @@ import java.util.Set;
 @RequestMapping("/api/search")
 public class SearchController {
 
+    /** Search phrases are short; this bounds Gemini cost per call. */
+    private static final int MAX_QUERY_LENGTH = 300;
+
     private static final Set<String> VALID_HOUSE_TYPES = Set.of("BEDSITTER", "STUDIO", "1BR", "2BR", "3BR+");
 
     private static final int MAX_REQUESTS = 20;
@@ -59,6 +62,9 @@ public class SearchController {
         String query = payload.get("query");
         if (query == null || query.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "query is required"));
+        }
+        if (query.length() > MAX_QUERY_LENGTH) {
+            return ResponseEntity.badRequest().body(Map.of("error", "query is too long"));
         }
 
         Map<String, Object> result = geminiSearchIntentService.parseIntent(query);

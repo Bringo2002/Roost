@@ -2,11 +2,14 @@ package com.roost.controller;
 
 import com.roost.model.Role;
 import com.roost.model.User;
+import com.roost.exception.ApiException;
 import com.roost.service.GeminiDocVerificationService;
+import com.roost.service.RateLimiterService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 
@@ -23,10 +26,18 @@ public class DocumentVerificationController {
 
     private static final int MAX_DOC_BYTES = 10 * 1024 * 1024; // 10 MB, matches the client's own Tier 1 cap
 
-    private final GeminiDocVerificationService geminiDocVerificationService;
+    // Each call costs Gemini quota, so cap it per landlord. Generous enough for
+    // a landlord re-trying a few blurry photos, far below abuse levels.
+    private static final int MAX_VERIFICATIONS = 10;
+    private static final Duration VERIFICATION_WINDOW = Duration.ofHours(1);
 
-    public DocumentVerificationController(GeminiDocVerificationService geminiDocVerificationService) {
+    private final GeminiDocVerificationService geminiDocVerificationService;
+    private final RateLimiterService rateLimiterService;
+
+    public DocumentVerificationController(GeminiDocVerificationService geminiDocVerificationService,
+                                          RateLimiterService rateLimiterService) {
         this.geminiDocVerificationService = geminiDocVerificationService;
+        this.rateLimiterService = rateLimiterService;
     }
 
     @PostMapping("/verify")
@@ -37,6 +48,12 @@ public class DocumentVerificationController {
         if (user.getRole() != Role.LANDLORD) {
             return ResponseEntity.status(403).body(Map.of("error", "Only landlords can submit verification documents."));
         }
+
+        String rateKey = "doc-verify:user:" + user.getId();
+        if (rateLimiterService.isBlocked(rateKey, MAX_VERIFICATIONS, VERIFICATION_WINDOW)) {
+            throw ApiException.tooManyRequests("Too many verification attempts. Please try again later.");
+        }
+        rateLimiterService.record(rateKey);
 
         String data = payload.get("data");
         if (data == null || data.isBlank()) {
