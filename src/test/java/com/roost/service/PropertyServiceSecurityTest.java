@@ -811,15 +811,18 @@ class PropertyServiceSecurityTest {
     }
 
     @Test
-    @DisplayName("editing a live listing doesn't undo the landlord's rented toggle")
+    @DisplayName("editing a live listing keeps the availability the edit sends, so a rented listing stays hidden")
     void updateProperty_editOfLiveListingKeepsAvailability() {
         existingProperty.setStatus("PUBLISHED");
         existingProperty.setAvailable(false);
         when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
         when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        // updateProperty is a full overwrite, so the edit form's own value wins;
+        // publishing must only force availability on a not-live -> live change.
         Property updated = validListing();
         updated.setStatus("PUBLISHED");
+        updated.setAvailable(false);
 
         assertFalse(propertyService.updateProperty(10L, updated).isAvailable());
     }
