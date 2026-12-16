@@ -444,6 +444,19 @@ public class PropertyController {
         property.setViewCount(0);
         property.setSaveCount(0);
         property.setReportCount(null);
+        // The community badge is earned only through other people's accurate
+        // community checks (PropertyService.submitCommunityCheck), and the
+        // ranking gives it weight, so it can't be claimed at creation.
+        property.setCommunityVerified(false);
+        property.setReportsReviewedAt(null);
+        // The listing's age and its availability-check clock belong to the
+        // server. Cleared here so addProperty stamps them with the current
+        // time: a client-chosen future listedAt would count as "brand new"
+        // forever in the ranking, and a far-future lastConfirmedAt would keep
+        // the listing from ever being asked whether it is still available.
+        property.setListedAt(null);
+        property.setLastConfirmedAt(null);
+        property.setRemindedAt(null);
 
         return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.addProperty(property)));
     }

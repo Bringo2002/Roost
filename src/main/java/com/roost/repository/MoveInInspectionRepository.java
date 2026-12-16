@@ -28,6 +28,8 @@ public interface MoveInInspectionRepository extends JpaRepository<MoveInInspecti
     @EntityGraph(attributePaths = {"property", "tenant"})
     List<MoveInInspection> findByPropertyOrderByCreatedAtDesc(Property property);
 
+    boolean existsByProperty(Property property);
+
     /** Ownership-checked single fetch -- a tenant can only ever load
      *  their own inspection, never one belonging to someone else who
      *  happens to guess a valid id. */

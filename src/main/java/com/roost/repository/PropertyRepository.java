@@ -105,12 +105,16 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     @EntityGraph(attributePaths = "owner")
     List<Property> findByIdIn(Collection<Long> ids);
 
-    /** Listings due for the 7-day "still available?" reminder -- no
-     *  reminder sent yet, and it's been long enough since last confirmed. */
-    List<Property> findByAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(LocalDateTime threshold);
+    /** Live listings due for the 7-day "still available?" reminder -- no
+     *  reminder sent yet, and it's been long enough since last confirmed.
+     *  Only PUBLISHED ones: a draft isn't on the market, so there is nothing
+     *  to confirm, and pausing it would leave it hidden once it is published. */
+    List<Property> findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(
+            String status, LocalDateTime threshold);
 
-    /** Listings whose reminder grace period has expired with no response. */
-    List<Property> findByAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(LocalDateTime threshold);
+    /** Live listings whose reminder grace period has expired with no response. */
+    List<Property> findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(
+            String status, LocalDateTime threshold);
 
     List<Property> findByPhotoApprovedFalseAndPhotoRejectedFalse();
 

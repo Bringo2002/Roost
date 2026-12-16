@@ -67,9 +67,9 @@ class AvailabilityScheduledTaskTest {
     void sendsReminders() {
         Property p1 = listing(1L, "Studio in CBD");
         Property p2 = listing(2L, "2BR Westlands");
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of(p1, p2));
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of());
 
         task.checkExpiredListings();
@@ -83,9 +83,9 @@ class AvailabilityScheduledTaskTest {
     void expiresUnconfirmed() {
         Property expired = listing(3L, "Penthouse");
         expired.setRemindedAt(LocalDateTime.now().minusHours(30));
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of());
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of(expired));
 
         task.checkExpiredListings();
@@ -97,9 +97,9 @@ class AvailabilityScheduledTaskTest {
     @Test
     @DisplayName("no-op when nothing is due")
     void noOpWhenNothingDue() {
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of());
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of());
 
         task.checkExpiredListings();
@@ -113,14 +113,32 @@ class AvailabilityScheduledTaskTest {
     void nullOwnerSkipsPush() {
         Property p = listing(4L, "Orphan listing");
         p.setOwner(null);
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of(p));
-        when(propertyRepository.findByAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(any()))
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(eq("PUBLISHED"), any()))
                 .thenReturn(List.of());
 
         task.checkExpiredListings();
 
         verify(firebasePushService, never()).sendToUser(any(), anyString(), anyString(), any());
         verify(propertyRepository).saveAll(List.of(p));
+    }
+
+    @Test
+    @DisplayName("only live listings are checked, so an idle draft is never reminded or paused")
+    void onlyPublishedListingsAreChecked() {
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(any(), any()))
+                .thenReturn(List.of());
+        when(propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(any(), any()))
+                .thenReturn(List.of());
+
+        task.checkExpiredListings();
+
+        // A draft isn't on the market, so there's nothing to confirm; pausing
+        // one would leave it hidden after the landlord later publishes it.
+        verify(propertyRepository)
+                .findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(eq("PUBLISHED"), any());
+        verify(propertyRepository)
+                .findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(eq("PUBLISHED"), any());
     }
 }
