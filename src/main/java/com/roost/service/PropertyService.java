@@ -168,6 +168,7 @@ public class PropertyService {
     }
 
     public Property addProperty(Property property) {
+        assertWithinLimits(property);
         if (property.getStatus() == null || property.getStatus().isBlank()) {
             property.setStatus("PUBLISHED");
         }
@@ -231,6 +232,19 @@ public class PropertyService {
         List<String> added = photoUrls(property).stream().filter(url -> !before.contains(url)).toList();
         if (!added.isEmpty()) {
             eventPublisher.publishEvent(new PropertyPhotosAddedEvent(added));
+        }
+    }
+
+    /**
+     * Rejects a listing that exceeds {@link ListingLimits}. Applies to drafts
+     * as well as published listings, since both are stored.
+     *
+     * @throws PublicationPolicyException listing every limit that is exceeded
+     */
+    private static void assertWithinLimits(Property property) {
+        List<PublicationViolation> violations = ListingLimits.validate(property);
+        if (!violations.isEmpty()) {
+            throw new PublicationPolicyException(violations);
         }
     }
 
@@ -635,6 +649,8 @@ public class PropertyService {
 
     public Property updateProperty(Long id, Property updated) {
         Property existing = getPropertyById(id);
+        // Before the overwrite below, so an over-limit edit changes nothing.
+        assertWithinLimits(updated);
         // Read before the full overwrite below: deciding whether the address
         // changed needs the old text, and it is replaced a few lines down.
         String previousAddress = existing.getLocation();

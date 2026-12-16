@@ -862,4 +862,40 @@ class PropertyServiceSecurityTest {
         verify(propertyRepository, never()).delete(any(Property.class));
         verifyNoInteractions(fileDeletionQueue);
     }
+
+    // ── Input limits ───────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("addProperty rejects a listing over the limits, even as a draft, and saves nothing")
+    void addProperty_rejectsOverLimitDraft() {
+        Property input = validListing();
+        input.setStatus("DRAFT");
+        input.setTitle("x".repeat(300));
+        input.setImageUrls(new ArrayList<>(java.util.Collections.nCopies(ListingLimits.MAX_PHOTOS + 1, "a.jpg")));
+
+        PublicationPolicyException ex = assertThrows(PublicationPolicyException.class,
+                () -> propertyService.addProperty(input));
+
+        assertTrue(codes(ex).containsAll(List.of("TEXT_TOO_LONG", "TOO_MANY")), "violations: " + codes(ex));
+        verify(propertyRepository, never()).save(any(Property.class));
+    }
+
+    @Test
+    @DisplayName("updateProperty rejects an over-limit edit before changing the listing")
+    void updateProperty_rejectsOverLimitEditWithoutChangingAnything() {
+        existingProperty.setStatus("DRAFT");
+        existingProperty.setTitle("Original");
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+
+        Property updated = validListing();
+        updated.setStatus("DRAFT");
+        updated.setPrice(ListingLimits.MAX_AMOUNT + 1);
+
+        PublicationPolicyException ex = assertThrows(PublicationPolicyException.class,
+                () -> propertyService.updateProperty(10L, updated));
+
+        assertEquals(List.of("AMOUNT_OUT_OF_RANGE"), codes(ex));
+        assertEquals("Original", existingProperty.getTitle());
+        verify(propertyRepository, never()).save(any(Property.class));
+    }
 }
