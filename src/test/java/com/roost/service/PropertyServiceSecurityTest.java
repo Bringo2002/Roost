@@ -43,6 +43,9 @@ class PropertyServiceSecurityTest {
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
     @Mock private GpsReadingPolicy gpsReadingPolicy;
     @Mock private AddressAreaCheck addressAreaCheck;
+    @Mock private com.roost.repository.MoveInInspectionRepository moveInInspectionRepository;
+    @Mock private com.roost.repository.AuthorityClaimRepository authorityClaimRepository;
+    @Mock private FileDeletionQueue fileDeletionQueue;
 
     @InjectMocks
     private PropertyService propertyService;
@@ -746,5 +749,117 @@ class PropertyServiceSecurityTest {
         assertNotNull(result.getReportsReviewedAt());
         verify(firebasePushService).sendToUser(
                 eq(verifiedOwner), eq("Update on your listing"), anyString(), anyMap());
+    }
+
+    // ── Listing lifecycle integrity ────────────────────────────────────────
+
+    @Test
+    @DisplayName("addProperty rejects a status a new listing can't be created in")
+    void addProperty_rejectsStatusOtherThanDraftOrPublished() {
+        for (String status : List.of("UNDER_REVIEW", "RENTED", "ARCHIVED", "whatever")) {
+            Property input = validListing();
+            input.setStatus(status);
+
+            ApiException ex = assertThrows(ApiException.class,
+                    () -> propertyService.addProperty(input), status);
+            assertTrue(ex.getMessage().contains("Invalid status"), ex.getMessage());
+        }
+        verify(propertyRepository, never()).save(any(Property.class));
+    }
+
+    @Test
+    @DisplayName("addProperty stamps the listing's dates itself")
+    void addProperty_stampsListedAndConfirmedDates() {
+        Property input = validListing();
+        input.setStatus("DRAFT");
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Property result = propertyService.addProperty(input);
+
+        assertNotNull(result.getListedAt());
+        assertNotNull(result.getLastConfirmedAt());
+    }
+
+    @Test
+    @DisplayName("publishing a draft puts it on the market, even if the reminder job had paused it")
+    void publishDraft_opensTheListingToTenants() {
+        Property draft = validListing();
+        draft.setStatus("DRAFT");
+        draft.setAvailable(false);
+        draft.setRemindedAt(java.time.LocalDateTime.now().minusDays(3));
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(draft));
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Property result = propertyService.publishDraft(10L);
+
+        assertTrue(result.isAvailable());
+        assertNull(result.getRemindedAt());
+    }
+
+    @Test
+    @DisplayName("updateProperty puts a draft on the market when it is published")
+    void updateProperty_draftToPublishedOpensTheListing() {
+        existingProperty.setStatus("DRAFT");
+        existingProperty.setAvailable(false);
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Property updated = validListing();
+        updated.setStatus("PUBLISHED");
+
+        assertTrue(propertyService.updateProperty(10L, updated).isAvailable());
+    }
+
+    @Test
+    @DisplayName("editing a live listing keeps the availability the edit sends, so a rented listing stays hidden")
+    void updateProperty_editOfLiveListingKeepsAvailability() {
+        existingProperty.setStatus("PUBLISHED");
+        existingProperty.setAvailable(false);
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // updateProperty is a full overwrite, so the edit form's own value wins;
+        // publishing must only force availability on a not-live -> live change.
+        Property updated = validListing();
+        updated.setStatus("PUBLISHED");
+        updated.setAvailable(false);
+
+        assertFalse(propertyService.updateProperty(10L, updated).isAvailable());
+    }
+
+    @Test
+    @DisplayName("deleteProperty queues the listing's files and removes the listing")
+    void deleteProperty_queuesFilesThenDeletes() {
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+
+        propertyService.deleteProperty(10L);
+
+        var order = inOrder(fileDeletionQueue, propertyRepository);
+        order.verify(fileDeletionQueue).queueListingFiles(existingProperty);
+        order.verify(propertyRepository).delete(existingProperty);
+    }
+
+    @Test
+    @DisplayName("deleteProperty refuses, and queues nothing, when move-in inspections exist")
+    void deleteProperty_refusesWhenInspectionsExist() {
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(moveInInspectionRepository.existsByProperty(existingProperty)).thenReturn(true);
+
+        assertThrows(ApiException.class, () -> propertyService.deleteProperty(10L));
+
+        verify(propertyRepository, never()).delete(any(Property.class));
+        verifyNoInteractions(fileDeletionQueue);
+    }
+
+    @Test
+    @DisplayName("deleteProperty refuses, and queues nothing, when an authority claim exists")
+    void deleteProperty_refusesWhenAuthorityClaimsExist() {
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(authorityClaimRepository.existsByPropertyId(10L)).thenReturn(true);
+
+        assertThrows(ApiException.class, () -> propertyService.deleteProperty(10L));
+
+        verify(propertyRepository, never()).delete(any(Property.class));
+        verifyNoInteractions(fileDeletionQueue);
     }
 }

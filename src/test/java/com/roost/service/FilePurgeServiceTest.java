@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -52,6 +53,36 @@ class FilePurgeServiceTest {
     void setUp() {
         lenient().when(publicStorage.getPublicBaseUrl()).thenReturn(BASE);
         publicEntry = new PendingFileDeletion(Bucket.PUBLIC, KEY, LocalDateTime.now().minusDays(1));
+    }
+
+    @Test
+    @DisplayName("deleting a listing photo also deletes its thumbnail")
+    void thumbnailIsDeletedWithItsPhoto() {
+        service.purge(publicEntry);
+
+        verify(publicStorage).delete("properties/photo_w640.jpg");
+    }
+
+    @Test
+    @DisplayName("a file with no thumbnail companion only deletes itself")
+    void nonPhotoHasNoThumbnailToDelete() {
+        PendingFileDeletion video = new PendingFileDeletion(
+                Bucket.PUBLIC, "properties/clip.mp4", LocalDateTime.now().minusDays(1));
+
+        service.purge(video);
+
+        verify(publicStorage).delete("properties/clip.mp4");
+        verify(publicStorage, times(1)).delete(any());
+    }
+
+    @Test
+    @DisplayName("a photo still in use keeps its thumbnail too")
+    void thumbnailIsKeptWhilePhotoInUse() {
+        when(propertyRepository.isMediaUrlInUse(URL)).thenReturn(true);
+
+        service.purge(publicEntry);
+
+        verify(publicStorage, never()).delete(any());
     }
 
     @Test

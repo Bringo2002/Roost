@@ -9,7 +9,9 @@ import com.roost.model.Property;
 import com.roost.model.PropertyReport;
 import com.roost.model.User;
 import com.roost.repository.ApplicationRepository;
+import com.roost.repository.AuthorityClaimRepository;
 import com.roost.repository.CommunityCheckRepository;
+import com.roost.repository.MoveInInspectionRepository;
 import com.roost.repository.PropertyRepository;
 import com.roost.repository.PropertyReportRepository;
 import com.roost.repository.ReviewRepository;
@@ -45,6 +47,9 @@ public class PropertyService {
     private static final Set<String> LANDLORD_ALLOWED_STATUSES =
             Set.of("DRAFT", "PUBLISHED", "RENTED");
 
+    /** What a new listing can start as. It can't begin rented or under review. */
+    private static final Set<String> CREATE_ALLOWED_STATUSES = Set.of("DRAFT", "PUBLISHED");
+
     private static final Logger log = LoggerFactory.getLogger(PropertyService.class);
 
     private final PropertyRepository propertyRepository;
@@ -60,6 +65,9 @@ public class PropertyService {
     private final GpsReadingPolicy gpsReadingPolicy;
     private final AddressAreaCheck addressAreaCheck;
     private final ComparableListingFinder comparableListingFinder;
+    private final MoveInInspectionRepository moveInInspectionRepository;
+    private final AuthorityClaimRepository authorityClaimRepository;
+    private final FileDeletionQueue fileDeletionQueue;
 
     /** Three distinct people flagging the same listing is enough to pull
      *  it from public view pending an admin look, rather than waiting on
@@ -78,7 +86,10 @@ public class PropertyService {
                             FirebasePushService firebasePushService, NearbyFacilitiesService nearbyFacilitiesService,
                             PropertyRiskService propertyRiskService, ApplicationEventPublisher eventPublisher,
                             GpsReadingPolicy gpsReadingPolicy, AddressAreaCheck addressAreaCheck,
-                            ComparableListingFinder comparableListingFinder) {
+                            ComparableListingFinder comparableListingFinder,
+                            MoveInInspectionRepository moveInInspectionRepository,
+                            AuthorityClaimRepository authorityClaimRepository,
+                            FileDeletionQueue fileDeletionQueue) {
         this.propertyRepository = propertyRepository;
         this.userRepository = userRepository;
         this.communityCheckRepository = communityCheckRepository;
@@ -92,6 +103,9 @@ public class PropertyService {
         this.gpsReadingPolicy = gpsReadingPolicy;
         this.addressAreaCheck = addressAreaCheck;
         this.comparableListingFinder = comparableListingFinder;
+        this.moveInInspectionRepository = moveInInspectionRepository;
+        this.authorityClaimRepository = authorityClaimRepository;
+        this.fileDeletionQueue = fileDeletionQueue;
     }
 
     /**
@@ -156,6 +170,13 @@ public class PropertyService {
     public Property addProperty(Property property) {
         if (property.getStatus() == null || property.getStatus().isBlank()) {
             property.setStatus("PUBLISHED");
+        }
+        // Updates already refuse a status a landlord may not set; creation has
+        // to as well, or POST is a way around that check.
+        if (!CREATE_ALLOWED_STATUSES.contains(property.getStatus())) {
+            throw ApiException.badRequest(
+                    "Invalid status '" + property.getStatus()
+                    + "'. A new listing can be created as: " + CREATE_ALLOWED_STATUSES);
         }
         if ("PUBLISHED".equals(property.getStatus())) {
             assertPublishable(property);
@@ -571,6 +592,16 @@ public class PropertyService {
 
     public void deleteProperty(Long id) {
         Property property = getPropertyById(id);
+        // A signed move-in inspection and an authority claim are records other
+        // people rely on, so a listing that has one is taken off the market
+        // (marked rented) rather than erased.
+        if (moveInInspectionRepository.existsByProperty(property)
+                || authorityClaimRepository.existsByPropertyId(property.getId())) {
+            throw ApiException.conflict(
+                    "This listing has move-in inspection or ownership records attached, so it can't be deleted. "
+                            + "Mark it as rented to take it off the market.");
+        }
+        fileDeletionQueue.queueListingFiles(property);
         reviewRepository.deleteByProperty(property);
         propertyReportRepository.deleteByProperty(property);
         communityCheckRepository.deleteByProperty(property);
@@ -723,6 +754,7 @@ public class PropertyService {
             throw ApiException.conflict(
                     "A published listing can't be moved back to draft by saving changes.");
         }
+        boolean wasLive = "PUBLISHED".equals(existing.getStatus());
         if (updated.getStatus() != null) {
             existing.setStatus(updated.getStatus());
         }
@@ -732,6 +764,9 @@ public class PropertyService {
         // transaction rolls back on failure, so nothing above is persisted.
         if ("PUBLISHED".equals(existing.getStatus())) {
             assertPublishable(existing);
+            if (!wasLive) {
+                openForTenants(existing);
+            }
         }
         existing.setLastConfirmedAt(LocalDateTime.now());
         recomputeVerification(existing);
@@ -804,13 +839,30 @@ public class PropertyService {
                     "This listing is under admin review and cannot be published.");
         }
         assertPublishable(existing);
+        boolean wasLive = "PUBLISHED".equals(existing.getStatus());
         existing.setStatus("PUBLISHED");
+        if (!wasLive) {
+            openForTenants(existing);
+        }
         if (existing.getListedAt() == null) {
             existing.setListedAt(LocalDateTime.now());
         }
         existing.setLastConfirmedAt(LocalDateTime.now());
         recomputeVerification(existing);
         return populateRatings(propertyRepository.save(existing));
+    }
+
+    /**
+     * Makes a listing that is going live findable. Feeds and search only show
+     * listings that are available, and a draft left idle can have been marked
+     * unavailable (or carry a pending availability reminder) from before it
+     * was ever published, so going live has to reset both. A listing that is
+     * already live is never passed here: a landlord's "rented" toggle on a
+     * published listing must survive a re-publish.
+     */
+    private static void openForTenants(Property property) {
+        property.setAvailable(true);
+        property.setRemindedAt(null);
     }
 
     /** Null-safe listing name for push notification bodies. */

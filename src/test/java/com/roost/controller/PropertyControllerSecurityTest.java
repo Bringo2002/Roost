@@ -306,4 +306,35 @@ class PropertyControllerSecurityTest {
         assertEquals(0, p.getViewCount(), "viewCount should be sanitized");
         assertEquals(0, p.getSaveCount(), "saveCount should be sanitized");
     }
+
+    @Test
+    @DisplayName("POST /api/properties ignores the community badge, review stamp and ranking dates")
+    void addProperty_sanitizesCommunityBadgeAndRankingDates() throws Exception {
+        Property created = new Property();
+        created.setId(201L);
+        created.setStatus("DRAFT");
+        created.setOwner(landlord);
+        when(propertyService.addProperty(any(Property.class))).thenReturn(created);
+
+        // A forged badge and a future listing date would pin the listing at the top of the feed.
+        mockMvc.perform(post("/api/properties")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Forged\","
+                                + "\"status\":\"DRAFT\","
+                                + "\"communityVerified\":true,"
+                                + "\"reportsReviewedAt\":\"2099-01-01T00:00:00\","
+                                + "\"listedAt\":\"2099-01-01T00:00:00\","
+                                + "\"lastConfirmedAt\":\"2099-01-01T00:00:00\","
+                                + "\"remindedAt\":\"2099-01-01T00:00:00\"}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Property> sent = ArgumentCaptor.forClass(Property.class);
+        verify(propertyService).addProperty(sent.capture());
+        Property p = sent.getValue();
+        assertFalse(p.isCommunityVerified(), "communityVerified should be sanitized");
+        assertNull(p.getReportsReviewedAt(), "reportsReviewedAt should be sanitized");
+        assertNull(p.getListedAt(), "listedAt is set by the service, not the client");
+        assertNull(p.getLastConfirmedAt(), "lastConfirmedAt is set by the service, not the client");
+        assertNull(p.getRemindedAt(), "remindedAt should be sanitized");
+    }
 }

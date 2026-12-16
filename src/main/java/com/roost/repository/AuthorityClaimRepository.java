@@ -13,4 +13,6 @@ public interface AuthorityClaimRepository extends JpaRepository<AuthorityClaim, 
     List<AuthorityClaim> findByPropertyIdAndStatusIn(Long propertyId, Collection<AuthorityClaim.Status> statuses);
 
     List<AuthorityClaim> findByClaimantIdOrderBySubmittedAtDesc(Long claimantId);
+
+    boolean existsByPropertyId(Long propertyId);
 }

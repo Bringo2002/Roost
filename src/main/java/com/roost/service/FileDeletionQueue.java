@@ -1,6 +1,7 @@
 package com.roost.service;
 
 import com.roost.model.PendingFileDeletion;
+import com.roost.model.Property;
 import com.roost.model.PendingFileDeletion.Bucket;
 import com.roost.repository.PendingFileDeletionRepository;
 import org.springframework.stereotype.Service;
@@ -43,6 +44,22 @@ public class FileDeletionQueue {
             return;
         }
         queuePublicKey(url.substring(base.length() + 1));
+    }
+
+    /**
+     * Queues every photo, document and video on a listing that is being
+     * removed. Each file is deleted after the retention period, and only if
+     * nothing else still uses it.
+     */
+    public void queueListingFiles(Property property) {
+        queuePublicUrl(property.getImageUrl());
+        if (property.getImageUrls() != null) {
+            property.getImageUrls().forEach(this::queuePublicUrl);
+        }
+        if (property.getDocumentUrls() != null) {
+            property.getDocumentUrls().forEach(this::queuePublicUrl);
+        }
+        queuePublicUrl(property.getVideoUrl());
     }
 
     /** Queues a file in the public bucket by its storage key. */

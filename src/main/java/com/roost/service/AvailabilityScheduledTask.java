@@ -42,7 +42,8 @@ public class AvailabilityScheduledTask {
 
     private void sendReminders() {
         LocalDateTime sevenDaysAgo = LocalDateTime.now().minusDays(7);
-        List<Property> due = propertyRepository.findByAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(sevenDaysAgo);
+        List<Property> due = propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNullAndLastConfirmedAtBefore(
+                "PUBLISHED", sevenDaysAgo);
 
         int sent = 0;
         for (Property p : due) {
@@ -69,7 +70,8 @@ public class AvailabilityScheduledTask {
 
     private void expireUnconfirmed() {
         LocalDateTime gracePeriodEnd = LocalDateTime.now().minusHours(24);
-        List<Property> expired = propertyRepository.findByAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(gracePeriodEnd);
+        List<Property> expired = propertyRepository.findByStatusAndAvailableTrueAndRemindedAtIsNotNullAndRemindedAtBefore(
+                "PUBLISHED", gracePeriodEnd);
 
         for (Property p : expired) {
             try {

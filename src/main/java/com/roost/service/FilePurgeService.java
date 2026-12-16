@@ -87,6 +87,12 @@ public class FilePurgeService {
             return Outcome.KEPT_IN_USE;
         }
         publicStorage.delete(key);
+        // The list-card thumbnail is generated next to the original and is
+        // never queued itself, so it goes when the original does.
+        String thumbnailKey = PhotoThumbnails.thumbnailKey(key);
+        if (thumbnailKey != null) {
+            publicStorage.delete(thumbnailKey);
+        }
         mediaHashRepository.deleteByR2Key(key);
         queue.delete(entry);
         return Outcome.DELETED;
