@@ -184,18 +184,42 @@ public class PropertyController {
     public ResponseEntity<PropertyResponseDto> incrementView(@PathVariable Long id,
                                                              @AuthenticationPrincipal User user,
                                                              HttpServletRequest httpRequest) {
+        Property listing = propertyService.getPropertyDetail(id);
+        requireVisibleTo(listing, user);
+
+        // The owner opening their own listing, and a viewer's repeat opens,
+        // still get the listing back; they just aren't counted as views.
+        if (isOwnerOf(listing, user)) {
+            return ResponseEntity.ok(PropertyResponseDto.forViewer(listing, null, user));
+        }
         // Anonymous callers are told apart by IP (real IP behind the proxy, see RateLimitFilter).
         String viewer = user != null ? "user:" + user.getId() : "ip:" + httpRequest.getRemoteAddr();
         String viewKey = "view:" + id + ":" + viewer;
-
-        // A repeat view still gets the listing back, it just isn't counted again.
         if (rateLimiterService.isBlocked(viewKey, 1, VIEW_DEDUPE_WINDOW)) {
-            return ResponseEntity.ok(PropertyResponseDto.from(propertyService.getPropertyDetail(id)));
+            return ResponseEntity.ok(PropertyResponseDto.forViewer(listing, null, user));
         }
-        PropertyResponseDto counted = PropertyResponseDto.from(propertyService.incrementViewCount(id));
+        Property counted = propertyService.incrementViewCount(id);
         // Recorded only after the listing is known to exist, so unknown ids never add keys.
         rateLimiterService.record(viewKey);
-        return ResponseEntity.ok(counted);
+        return ResponseEntity.ok(PropertyResponseDto.forViewer(counted, null, user));
+    }
+
+    private static boolean isOwnerOf(Property property, User viewer) {
+        return viewer != null && property.getOwner() != null
+                && property.getOwner().getId().equals(viewer.getId());
+    }
+
+    /**
+     * Any non-PUBLISHED status (DRAFT, or UNDER_REVIEW after crossing the
+     * report threshold) is only visible to its owner. A flagged or unfinished
+     * listing must not be reachable by id from any public endpoint just
+     * because it is hidden from search rather than deleted. Answers 404, not
+     * 403, so the id doesn't confirm that a hidden listing exists.
+     */
+    private static void requireVisibleTo(Property property, User viewer) {
+        if (!"PUBLISHED".equals(property.getStatus()) && !isOwnerOf(property, viewer)) {
+            throw ApiException.notFound("Property not found");
+        }
     }
 
     @PostMapping("/{id}/confirm")
@@ -328,8 +352,9 @@ public class PropertyController {
      * already sees, not anything sensitive.
      */
     @GetMapping("/{id}/rent-estimate")
-    public ResponseEntity<?> getRentEstimate(@PathVariable Long id) {
+    public ResponseEntity<?> getRentEstimate(@PathVariable Long id, @AuthenticationPrincipal User user) {
         Property property = propertyService.getPropertyById(id);
+        requireVisibleTo(property, user);
         RentEstimateService.RentEstimate estimate = rentEstimateService.estimate(property);
         if (estimate == null) {
             return ResponseEntity.ok(Map.of("available", false));
@@ -354,7 +379,8 @@ public class PropertyController {
      * tied to the viewer.
      */
     @GetMapping("/{id}/similar")
-    public List<PropertyResponseDto> getSimilarProperties(@PathVariable Long id) {
+    public List<PropertyResponseDto> getSimilarProperties(@PathVariable Long id, @AuthenticationPrincipal User user) {
+        requireVisibleTo(propertyService.getPropertyById(id), user);
         return PropertyResponseDto.from(propertyService.getSimilarProperties(id));
     }
 
@@ -817,14 +843,7 @@ public class PropertyController {
     @GetMapping("/{id}")
     public PropertyResponseDto getPropertyById(@PathVariable Long id, @AuthenticationPrincipal User user) {
         Property property = propertyService.getPropertyDetail(id);
-        boolean isOwner = user != null && property.getOwner() != null && property.getOwner().getId().equals(user.getId());
-        // Any non-PUBLISHED status (DRAFT, or UNDER_REVIEW after crossing
-        // the report threshold) is only visible to its owner -- a
-        // flagged listing shouldn't still be reachable by direct link
-        // just because it's hidden from search rather than deleted.
-        if (!"PUBLISHED".equals(property.getStatus()) && !isOwner) {
-            throw com.roost.exception.ApiException.notFound("Property not found");
-        }
+        requireVisibleTo(property, user);
         PropertyRiskService.PriceComparison comparison = propertyRiskService.getPriceComparison(property);
         return PropertyResponseDto.forViewer(property, comparison, user);
     }

@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -90,6 +91,7 @@ class PropertyControllerViewTest {
     void firstViewByUserIsCounted() throws Exception {
         User viewer = new User();
         viewer.setId(7L);
+        when(propertyService.getPropertyDetail(10L)).thenReturn(property);
         when(rateLimiterService.isBlocked("view:10:user:7", 1, WINDOW)).thenReturn(false);
         when(propertyService.incrementViewCount(10L)).thenReturn(property);
 
@@ -104,6 +106,7 @@ class PropertyControllerViewTest {
     @Test
     @DisplayName("first view by an anonymous caller is keyed by IP")
     void firstViewByAnonymousIsKeyedByIp() throws Exception {
+        when(propertyService.getPropertyDetail(10L)).thenReturn(property);
         when(rateLimiterService.isBlocked("view:10:ip:127.0.0.1", 1, WINDOW)).thenReturn(false);
         when(propertyService.incrementViewCount(10L)).thenReturn(property);
 
@@ -131,12 +134,90 @@ class PropertyControllerViewTest {
     @Test
     @DisplayName("an unknown listing is a 404 and leaves no rate-limit key behind")
     void unknownListingIs404AndNotRecorded() throws Exception {
-        when(propertyService.incrementViewCount(99L))
+        when(propertyService.getPropertyDetail(99L))
                 .thenThrow(ApiException.notFound("Property not found with id: 99"));
 
         mockMvcFor(null).perform(get("/api/properties/99/view"))
                 .andExpect(status().isNotFound());
 
         verify(rateLimiterService, never()).record("view:99:ip:127.0.0.1");
+    }
+
+    // ── Unpublished listings are not reachable by id ───────────────────────
+
+    @Test
+    @DisplayName("a draft is a 404 for an anonymous caller, and is not counted")
+    void draftIsHiddenFromAnonymousViewers() throws Exception {
+        property.setStatus("DRAFT");
+        when(propertyService.getPropertyDetail(10L)).thenReturn(property);
+
+        mockMvcFor(null).perform(get("/api/properties/10/view"))
+                .andExpect(status().isNotFound());
+
+        verify(propertyService, never()).incrementViewCount(anyLong());
+        verifyNoInteractions(rateLimiterService);
+    }
+
+    @Test
+    @DisplayName("a listing under review is a 404 for another signed-in user")
+    void underReviewListingIsHiddenFromOtherUsers() throws Exception {
+        property.setStatus("UNDER_REVIEW");
+        User stranger = new User();
+        stranger.setId(7L);
+        when(propertyService.getPropertyDetail(10L)).thenReturn(property);
+
+        mockMvcFor(stranger).perform(get("/api/properties/10/view"))
+                .andExpect(status().isNotFound());
+
+        verify(propertyService, never()).incrementViewCount(anyLong());
+    }
+
+    @Test
+    @DisplayName("the owner can open their own draft, and it isn't counted as a view")
+    void ownerSeesOwnDraftWithoutCounting() throws Exception {
+        property.setStatus("DRAFT");
+        User owner = property.getOwner();
+        when(propertyService.getPropertyDetail(10L)).thenReturn(property);
+
+        mockMvcFor(owner).perform(get("/api/properties/10/view"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(10));
+
+        verify(propertyService, never()).incrementViewCount(anyLong());
+    }
+
+    @Test
+    @DisplayName("the owner opening their own published listing isn't counted as a view either")
+    void ownerViewsOfPublishedListingAreNotCounted() throws Exception {
+        when(propertyService.getPropertyDetail(10L)).thenReturn(property);
+
+        mockMvcFor(property.getOwner()).perform(get("/api/properties/10/view"))
+                .andExpect(status().isOk());
+
+        verify(propertyService, never()).incrementViewCount(anyLong());
+    }
+
+    @Test
+    @DisplayName("rent-estimate and similar answer 404 for a draft a caller doesn't own")
+    void marketEndpointsHideDrafts() throws Exception {
+        property.setStatus("DRAFT");
+        when(propertyService.getPropertyById(10L)).thenReturn(property);
+
+        mockMvcFor(null).perform(get("/api/properties/10/rent-estimate"))
+                .andExpect(status().isNotFound());
+        mockMvcFor(null).perform(get("/api/properties/10/similar"))
+                .andExpect(status().isNotFound());
+
+        verify(propertyService, never()).getSimilarProperties(anyLong());
+    }
+
+    @Test
+    @DisplayName("similar answers normally for a published listing")
+    void similarWorksForPublishedListing() throws Exception {
+        when(propertyService.getPropertyById(10L)).thenReturn(property);
+        when(propertyService.getSimilarProperties(10L)).thenReturn(java.util.List.of());
+
+        mockMvcFor(null).perform(get("/api/properties/10/similar"))
+                .andExpect(status().isOk());
     }
 }
