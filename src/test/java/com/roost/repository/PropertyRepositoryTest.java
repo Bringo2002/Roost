@@ -802,4 +802,20 @@ class PropertyRepositoryTest {
 
         assertEquals(List.of("one-km", "two-km", "three-km", "no-pin"), titles(results));
     }
+
+    @Test
+    @DisplayName("findByOwnerIdAndClientRequestId finds the owner's own listing for that key only")
+    void findsAListingByOwnerAndRequestKey() {
+        Property mine = listing(owner, "Mine", "DRAFT", true, false);
+        mine.setClientRequestId("key-1");
+        Property theirs = listing(otherOwner, "Theirs", "DRAFT", true, false);
+        theirs.setClientRequestId("key-1");
+        flushAndClear();
+
+        assertEquals(mine.getId(),
+                propertyRepository.findByOwnerIdAndClientRequestId(owner.getId(), "key-1").orElseThrow().getId());
+        assertEquals(theirs.getId(),
+                propertyRepository.findByOwnerIdAndClientRequestId(otherOwner.getId(), "key-1").orElseThrow().getId());
+        assertTrue(propertyRepository.findByOwnerIdAndClientRequestId(owner.getId(), "key-2").isEmpty());
+    }
 }

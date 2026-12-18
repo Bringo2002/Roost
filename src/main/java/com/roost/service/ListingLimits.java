@@ -30,6 +30,9 @@ public final class ListingLimits {
     public static final int MAX_TEXT_LENGTH = 255;
     public static final int MAX_DESCRIPTION_LENGTH = 5_000;
 
+    /** The width of the {@code client_request_id} column. */
+    public static final int MAX_REQUEST_ID_LENGTH = 64;
+
     /** Monthly rent and fees, in the listing's own currency. */
     public static final double MAX_AMOUNT = 100_000_000;
     public static final int MAX_ROOMS = 50;
@@ -65,6 +68,12 @@ public final class ListingLimits {
         text(out, "electricityType", "Electricity type", p.getElectricityType());
         text(out, "imageUrl", "Cover photo link", p.getImageUrl());
         text(out, "videoUrl", "Video link", p.getVideoUrl());
+
+        String requestId = p.getClientRequestId();
+        if (requestId != null && requestId.length() > MAX_REQUEST_ID_LENGTH) {
+            add(out, "clientRequestId", "TEXT_TOO_LONG",
+                    "Request key can't be longer than " + MAX_REQUEST_ID_LENGTH + " characters.");
+        }
 
         String description = p.getDescription();
         if (description != null && description.length() > MAX_DESCRIPTION_LENGTH) {
