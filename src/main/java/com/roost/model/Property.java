@@ -214,6 +214,14 @@ public class Property {
     private Boolean isDirectLandlord = false;
     private Boolean landlordEndorsed = false;
     private String endorsementToken;
+
+    /**
+     * A random key the app sends with the first save of a new listing, so a
+     * retry after a timeout finds the listing that request already created
+     * instead of making a second one. Unique per owner; never shown to anyone.
+     */
+    @Column(name = "client_request_id", length = 64)
+    private String clientRequestId;
     private String ownerVerifyName;
     private String ownerVerifyPhone;
 
@@ -462,6 +470,14 @@ public class Property {
 
     public String getVideoUrl() {
         return videoUrl;
+    }
+
+    public String getClientRequestId() {
+        return clientRequestId;
+    }
+
+    public void setClientRequestId(String clientRequestId) {
+        this.clientRequestId = clientRequestId;
     }
 
     public void setVideoUrl(String videoUrl) {

@@ -33,6 +33,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -178,6 +179,19 @@ public class PropertyService {
             throw ApiException.badRequest(
                     "Invalid status '" + property.getStatus()
                     + "'. A new listing can be created as: " + CREATE_ALLOWED_STATUSES);
+        }
+        // A retry of a create that already went through: the app sends the same
+        // key again after a timeout, so this is the same listing, not a new one.
+        // Apply the latest state to it, which is what the retry was trying to save.
+        String requestId = property.getClientRequestId() == null || property.getClientRequestId().isBlank()
+                ? null : property.getClientRequestId().trim();
+        property.setClientRequestId(requestId);
+        if (requestId != null && property.getOwner() != null) {
+            Optional<Property> earlier = propertyRepository
+                    .findByOwnerIdAndClientRequestId(property.getOwner().getId(), requestId);
+            if (earlier.isPresent()) {
+                return updateProperty(earlier.get().getId(), property);
+            }
         }
         if ("PUBLISHED".equals(property.getStatus())) {
             assertPublishable(property);

@@ -21,6 +21,7 @@ import com.roost.service.RateLimiterService;
 import com.roost.service.R2StorageService;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -484,7 +485,18 @@ public class PropertyController {
         property.setLastConfirmedAt(null);
         property.setRemindedAt(null);
 
-        return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.addProperty(property)));
+        try {
+            return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.addProperty(property)));
+        } catch (DataIntegrityViolationException duplicate) {
+            // Two requests with the same key arrived together and the other one
+            // won the insert. Treat this one as its retry: save onto that listing.
+            String key = property.getClientRequestId();
+            if (key == null) {
+                throw duplicate;
+            }
+            return ResponseEntity.ok(PropertyResponseDto.forOwner(
+                    propertyService.addProperty(property)));
+        }
     }
 
     // ── Presigned direct-to-R2 uploads ──────────────────────────────────────

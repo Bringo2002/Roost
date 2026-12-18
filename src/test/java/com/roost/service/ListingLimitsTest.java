@@ -92,6 +92,17 @@ class ListingLimitsTest {
     }
 
     @Test
+    @DisplayName("the request key must fit its column")
+    void requestKeyLimit() {
+        Property p = withinLimits();
+        p.setClientRequestId("k".repeat(ListingLimits.MAX_REQUEST_ID_LENGTH));
+        assertTrue(ListingLimits.validate(p).isEmpty());
+
+        p.setClientRequestId("k".repeat(ListingLimits.MAX_REQUEST_ID_LENGTH + 1));
+        assertEquals(List.of("clientRequestId"), fields(p));
+    }
+
+    @Test
     @DisplayName("description has its own, larger limit")
     void descriptionLimit() {
         Property p = withinLimits();

@@ -23,6 +23,9 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
 
     List<Property> findByOwner(User owner);
 
+    /** The listing this owner already created with this request key, if any. */
+    Optional<Property> findByOwnerIdAndClientRequestId(Long ownerId, String clientRequestId);
+
     /**
      * Whether any listing still uses this public file as its cover photo,
      * gallery photo, document or video. Uploads are de-duplicated across

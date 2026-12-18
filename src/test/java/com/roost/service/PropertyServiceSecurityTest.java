@@ -898,4 +898,77 @@ class PropertyServiceSecurityTest {
         assertEquals("Original", existingProperty.getTitle());
         verify(propertyRepository, never()).save(any(Property.class));
     }
+
+    // ── Retrying a create ──────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("addProperty stores the request key, trimmed, on a first create")
+    void addProperty_storesTheRequestKey() {
+        Property input = validListing();
+        input.setStatus("DRAFT");
+        input.setClientRequestId("  key-1  ");
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Property result = propertyService.addProperty(input);
+
+        assertEquals("key-1", result.getClientRequestId());
+        verify(propertyRepository).findByOwnerIdAndClientRequestId(1L, "key-1");
+    }
+
+    @Test
+    @DisplayName("a retry with the same key updates the listing it already made instead of creating another")
+    void addProperty_retryWithTheSameKeyReusesTheListing() {
+        existingProperty.setStatus("DRAFT");
+        existingProperty.setClientRequestId("key-1");
+        when(propertyRepository.findByOwnerIdAndClientRequestId(1L, "key-1"))
+                .thenReturn(Optional.of(existingProperty));
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Property retry = validListing();
+        retry.setStatus("DRAFT");
+        retry.setTitle("Newer title");
+        retry.setClientRequestId("key-1");
+
+        Property result = propertyService.addProperty(retry);
+
+        // The row made by the first attempt carries the latest state, and no
+        // second row was inserted.
+        assertSame(existingProperty, result);
+        assertEquals(10L, result.getId());
+        assertEquals("Newer title", result.getTitle());
+        ArgumentCaptor<Property> saved = ArgumentCaptor.forClass(Property.class);
+        verify(propertyRepository, atLeastOnce()).save(saved.capture());
+        assertTrue(saved.getAllValues().stream().allMatch(p -> p == existingProperty),
+                "only the existing row may be saved");
+    }
+
+    @Test
+    @DisplayName("a blank request key is ignored and nothing is looked up")
+    void addProperty_blankRequestKeyIsIgnored() {
+        Property input = validListing();
+        input.setStatus("DRAFT");
+        input.setClientRequestId("   ");
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Property result = propertyService.addProperty(input);
+
+        assertNull(result.getClientRequestId());
+        verify(propertyRepository, never()).findByOwnerIdAndClientRequestId(any(), any());
+    }
+
+    @Test
+    @DisplayName("updateProperty never changes the request key")
+    void updateProperty_leavesTheRequestKeyAlone() {
+        existingProperty.setStatus("DRAFT");
+        existingProperty.setClientRequestId("key-1");
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(propertyRepository.save(any(Property.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Property updated = validListing();
+        updated.setStatus("DRAFT");
+        updated.setClientRequestId("other");
+
+        assertEquals("key-1", propertyService.updateProperty(10L, updated).getClientRequestId());
+    }
 }

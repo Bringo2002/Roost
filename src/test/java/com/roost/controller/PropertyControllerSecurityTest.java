@@ -337,4 +337,23 @@ class PropertyControllerSecurityTest {
         assertNull(p.getLastConfirmedAt(), "lastConfirmedAt is set by the service, not the client");
         assertNull(p.getRemindedAt(), "remindedAt should be sanitized");
     }
+
+    @Test
+    @DisplayName("POST /api/properties treats a lost insert race on the request key as a retry")
+    void addProperty_duplicateKeyRaceIsRetriedOnce() throws Exception {
+        Property created = new Property();
+        created.setId(202L);
+        created.setStatus("DRAFT");
+        created.setOwner(landlord);
+        when(propertyService.addProperty(any(Property.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate key"))
+                .thenReturn(created);
+
+        mockMvc.perform(post("/api/properties")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Racing\",\"status\":\"DRAFT\",\"clientRequestId\":\"key-1\"}"))
+                .andExpect(status().isOk());
+
+        verify(propertyService, times(2)).addProperty(any(Property.class));
+    }
 }
