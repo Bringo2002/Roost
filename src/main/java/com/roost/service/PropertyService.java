@@ -148,12 +148,7 @@ public class PropertyService {
 
     /**
      * One page of the public feed: PUBLISHED listings only, with no
-     * availability or coordinate requirement (see the repository
-     * queries this dispatches to for why that matters). Sorts by
-     * distance when lat/lng are both given, otherwise newest-first.
-     */
-    /**
-     * One page of the public feed. With a position, pinned listings are
+     * availability requirement. With a position, pinned listings are
      * limited to the same {@link #FILTER_DISTANCE_SORT_BBOX_KM} km area the
      * filtered search uses, nearest first, so browsing in one city does not
      * walk into listings pinned in another. A listing with no coordinates
