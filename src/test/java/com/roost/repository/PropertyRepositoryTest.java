@@ -19,6 +19,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.Sort;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.time.Instant;
@@ -389,6 +390,7 @@ class PropertyRepositoryTest {
         long statements = statementsFor(() -> propertyRepository.filterProperties(
                 "APARTMENT", null, null, 2, null, null, null, null, null, null,
                 null, null, null, null, null, null,
+                null, null, null, null,
                 PageRequest.of(0, 20)));
         assertTrue(statements <= 6,
                 "expected a small, row-count-independent number of statements, got " + statements);
@@ -398,6 +400,7 @@ class PropertyRepositoryTest {
         List<Property> results = propertyRepository.filterProperties(
                 "APARTMENT", null, null, 2, null, null, null, null, null, null,
                 null, null, null, null, null, null,
+                null, null, null, null,
                 PageRequest.of(0, 20));
         assertEquals(10, results.size());
         assertTrue(results.stream().noneMatch(p -> p.getTitle().equals("studio")));
@@ -577,7 +580,8 @@ class PropertyRepositoryTest {
 
         List<Property> result = propertyRepository.filterPropertiesRecommended(
                 null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, 0.30, PageRequest.of(0, 10));
+                null, null, null, null, null, null,
+                null, null, null, null, 0.30, PageRequest.of(0, 10));
 
         assertEquals(
                 List.of(high.getId(), tieNew.getId(), tieOld.getId(), unscored.getId(), low.getId()),
@@ -601,14 +605,115 @@ class PropertyRepositoryTest {
 
         List<Property> page0 = propertyRepository.filterPropertiesRecommended(
                 null, null, null, null, null, null, null, null, null, true,
-                "sunny", null, null, null, null, null, 0.30, PageRequest.of(0, 2));
+                "sunny", null, null, null, null, null,
+                null, null, null, null, 0.30, PageRequest.of(0, 2));
         List<Property> page1 = propertyRepository.filterPropertiesRecommended(
                 null, null, null, null, null, null, null, null, null, true,
-                "sunny", null, null, null, null, null, 0.30, PageRequest.of(1, 2));
+                "sunny", null, null, null, null, null,
+                null, null, null, null, 0.30, PageRequest.of(1, 2));
 
         assertEquals(List.of(a.getId(), b.getId()), page0.stream().map(Property::getId).toList());
         assertEquals(List.of(c.getId()), page1.stream().map(Property::getId).toList());
         assertFalse(page0.stream().anyMatch(x -> x.getId().equals(draft.getId())));
+    }
+
+    // ── filterProperties / filterPropertiesRecommended: sort and area bounds ─
+
+    /** Bounds of the given radius around Nairobi CBD: {minLat, maxLat, minLng, maxLng}. */
+    private static Double[] nairobiBounds(double radiusKm) {
+        double lat = -1.2921, lng = 36.8219;
+        double latDelta = radiusKm / 111.0;
+        double lngDelta = radiusKm / (111.0 * Math.cos(Math.toRadians(lat)));
+        return new Double[] {lat - latDelta, lat + latDelta, lng - lngDelta, lng + lngDelta};
+    }
+
+    private List<Property> filterWith(Double[] bounds, Pageable pageable) {
+        return propertyRepository.filterProperties(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                bounds[0], bounds[1], bounds[2], bounds[3], pageable);
+    }
+
+    @Test
+    @DisplayName("filterProperties: orders by the Sort the caller supplies, ties broken by the id in it")
+    void filterProperties_ordersByCallersSort() {
+        Property cheapOld = listing(owner, "cheap-old", "PUBLISHED", true, false);
+        Property cheapNew = listing(owner, "cheap-new", "PUBLISHED", true, false);
+        Property mid = listing(owner, "mid", "PUBLISHED", true, false);
+        Property pricey = listing(owner, "pricey", "PUBLISHED", true, false);
+        cheapOld.setPrice(10000);
+        cheapNew.setPrice(10000);
+        mid.setPrice(20000);
+        pricey.setPrice(30000);
+        flushAndClear();
+        Double[] noBounds = {null, null, null, null};
+        Sort idDesc = Sort.by(Sort.Direction.DESC, "id");
+
+        assertEquals(List.of("cheap-new", "cheap-old", "mid", "pricey"),
+                titles(filterWith(noBounds, PageRequest.of(0, 10,
+                        Sort.by(Sort.Direction.ASC, "price").and(idDesc)))));
+        assertEquals(List.of("pricey", "mid", "cheap-new", "cheap-old"),
+                titles(filterWith(noBounds, PageRequest.of(0, 10,
+                        Sort.by(Sort.Direction.DESC, "price").and(idDesc)))));
+        assertEquals(List.of("pricey", "mid", "cheap-new", "cheap-old"),
+                titles(filterWith(noBounds, PageRequest.of(0, 10, idDesc))));
+    }
+
+    @Test
+    @DisplayName("filterProperties: a price sort pages without overlap")
+    void filterProperties_priceSortPages() {
+        for (int i = 1; i <= 5; i++) {
+            listing(owner, "p" + i, "PUBLISHED", true, false).setPrice(i * 1000);
+        }
+        flushAndClear();
+        Double[] noBounds = {null, null, null, null};
+        Sort byPrice = Sort.by(Sort.Direction.ASC, "price").and(Sort.by(Sort.Direction.DESC, "id"));
+
+        assertEquals(List.of("p1", "p2"), titles(filterWith(noBounds, PageRequest.of(0, 2, byPrice))));
+        assertEquals(List.of("p3", "p4"), titles(filterWith(noBounds, PageRequest.of(1, 2, byPrice))));
+        assertEquals(List.of("p5"), titles(filterWith(noBounds, PageRequest.of(2, 2, byPrice))));
+    }
+
+    @Test
+    @DisplayName("filterProperties + bounds: keeps listings inside the area, drops far and ungeocoded ones")
+    void filterProperties_areaBounds() {
+        publishedListingNearNairobi(owner, "near", 0.009, 0);
+        publishedListingNearNairobi(owner, "far", 0.45, 0);
+        listing(owner, "ungeocoded", "PUBLISHED", true, false);
+        flushAndClear();
+        Sort idAsc = Sort.by(Sort.Direction.ASC, "id");
+
+        assertEquals(List.of("near"),
+                titles(filterWith(nairobiBounds(5), PageRequest.of(0, 10, idAsc))));
+        assertEquals(List.of("near", "far", "ungeocoded"),
+                titles(filterWith(new Double[] {null, null, null, null}, PageRequest.of(0, 10, idAsc))),
+                "without bounds nothing is dropped, including listings with no coordinates");
+    }
+
+    @Test
+    @DisplayName("filterPropertiesRecommended + bounds: ranks by score inside the area only")
+    void filterPropertiesRecommended_areaBounds() {
+        Property nearLow = publishedListingNearNairobi(owner, "near-low", 0.009, 0);
+        Property nearHigh = publishedListingNearNairobi(owner, "near-high", 0.018, 0);
+        Property farTop = publishedListingNearNairobi(owner, "far-top", 0.45, 0);
+        em.persist(new ListingRankScore(nearLow, 0.10, 0.0, Instant.now()));
+        em.persist(new ListingRankScore(nearHigh, 0.50, 0.0, Instant.now()));
+        em.persist(new ListingRankScore(farTop, 0.99, 0.0, Instant.now()));
+        flushAndClear();
+
+        Double[] b = nairobiBounds(5);
+        List<Property> bounded = propertyRepository.filterPropertiesRecommended(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                b[0], b[1], b[2], b[3], 0.30, PageRequest.of(0, 10));
+        List<Property> unbounded = propertyRepository.filterPropertiesRecommended(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, 0.30, PageRequest.of(0, 10));
+
+        assertEquals(List.of("near-high", "near-low"), titles(bounded),
+                "the far listing has the top score but is outside the area");
+        assertEquals(List.of("far-top", "near-high", "near-low"), titles(unbounded));
     }
 
     // ── filterPropertiesSortedByDistance + bounding-box tests ───────────────
@@ -781,8 +886,9 @@ class PropertyRepositoryTest {
         listingPinnedAt("right-here", ROUNDING_LAT, ROUNDING_LNG);
         flushAndClear();
 
+        double[] box = boxAround(ROUNDING_LAT, ROUNDING_LNG, 200);
         List<Property> results = propertyRepository.findByStatusPublishedPagedSortedByDistance(
-                ROUNDING_LAT, ROUNDING_LNG, PageRequest.of(0, 10));
+                ROUNDING_LAT, ROUNDING_LNG, box[0], box[1], box[2], box[3], PageRequest.of(0, 10));
 
         assertEquals(List.of("right-here", "one-km-north"), titles(results));
     }
@@ -797,8 +903,9 @@ class PropertyRepositoryTest {
         publishedListingNearNairobi(owner, "two-km", 0.018, 0);
         flushAndClear();
 
+        double[] box = boxAround(-1.2921, 36.8219, 200);
         List<Property> results = propertyRepository.findByStatusPublishedPagedSortedByDistance(
-                -1.2921, 36.8219, PageRequest.of(0, 10));
+                -1.2921, 36.8219, box[0], box[1], box[2], box[3], PageRequest.of(0, 10));
 
         assertEquals(List.of("one-km", "two-km", "three-km", "no-pin"), titles(results));
     }
@@ -817,5 +924,242 @@ class PropertyRepositoryTest {
         assertEquals(theirs.getId(),
                 propertyRepository.findByOwnerIdAndClientRequestId(otherOwner.getId(), "key-1").orElseThrow().getId());
         assertTrue(propertyRepository.findByOwnerIdAndClientRequestId(owner.getId(), "key-2").isEmpty());
+    }
+
+    /** Lat/lng box the way PropertyService builds one, in km. */
+    private double[] boxAround(double lat, double lng, double radiusKm) {
+        double latDelta = radiusKm / 111.32;
+        double cosLat = Math.max(Math.cos(Math.toRadians(lat)), 0.01);
+        double lngDelta = radiusKm / (111.32 * cosLat);
+        return new double[]{lat - latDelta, lat + latDelta, lng - lngDelta, lng + lngDelta};
+    }
+
+    private List<Property> fuzzyAround(double lat, double lng, String... tokens) {
+        String[] t = new String[6];
+        for (int i = 0; i < tokens.length && i < 6; i++) t[i] = tokens[i];
+        double[] box = boxAround(lat, lng, 200);
+        return propertyRepository.filterPropertiesFuzzy(
+                null, null, null, null, null, null, null, null, null, null,
+                t[0], t[1], t[2], t[3], t[4], t[5],
+                box[0], box[1], box[2], box[3],
+                PageRequest.of(0, 20));
+    }
+
+    private List<Property> searchAround(double lat, double lng, String... tokens) {
+        String[] t = new String[6];
+        for (int i = 0; i < tokens.length && i < 6; i++) t[i] = tokens[i];
+        double[] box = boxAround(lat, lng, 200);
+        return propertyRepository.filterPropertiesSortedByDistance(
+                null, null, null, null, null, null, null, null, null, null,
+                t[0], t[1], t[2], t[3], t[4], t[5],
+                lat, lng, box[0], box[1], box[2], box[3],
+                PageRequest.of(0, 20));
+    }
+
+    @Test
+    @DisplayName("feed around a city leaves out listings pinned in another city")
+    void feedAroundNairobiExcludesAPinnedDubaiListing() {
+        publishedListingNearNairobi(owner, "local", 0.01, 0);
+        Property dubai = publishedListingWithOwnerAndCollections(owner, "dubai-pin");
+        dubai.setLatitude(25.2048);
+        dubai.setLongitude(55.2708);
+        dubai.setLocation("Dubai Marina");
+        flushAndClear();
+
+        double[] box = boxAround(-1.2921, 36.8219, 200);
+        List<Property> results = propertyRepository.findByStatusPublishedPagedSortedByDistance(
+                -1.2921, 36.8219, box[0], box[1], box[2], box[3], PageRequest.of(0, 20));
+
+        assertEquals(List.of("local"), titles(results));
+    }
+
+    @Test
+    @DisplayName("an explicit place search from another city still returns that place")
+    void placeSearchEscapesTheBrowsingBox() {
+        Property london = publishedListingWithOwnerAndCollections(owner, "Camden flat");
+        london.setLatitude(51.5074);
+        london.setLongitude(-0.1278);
+        london.setLocation("Camden, London");
+        london.setDescription("quiet street");
+
+        Property dubai = publishedListingWithOwnerAndCollections(owner, "Sea view");
+        dubai.setLatitude(25.2048);
+        dubai.setLongitude(55.2708);
+        dubai.setLocation("Dubai Marina");
+        dubai.setDescription("waterfront");
+
+        Property mentioned = publishedListingWithOwnerAndCollections(owner, "Abu Dhabi flat");
+        mentioned.setLatitude(24.4539);
+        mentioned.setLongitude(54.3773);
+        mentioned.setLocation("Abu Dhabi");
+        mentioned.setDescription("a weekend in dubai");
+        flushAndClear();
+
+        assertEquals(List.of("Sea view"), titles(searchAround(51.5074, -0.1278, "dubai")));
+        assertEquals(List.of("Camden flat"), titles(searchAround(51.5074, -0.1278, "camden")));
+        assertEquals(List.of(), titles(searchAround(51.5074, -0.1278, "wifi")));
+    }
+
+    @Test
+    @DisplayName("a multi-word place matches in either word order, and both words are required")
+    void placeWordsMatchInEitherOrderAndBothAreRequired() {
+        Property dubai = publishedListingWithOwnerAndCollections(owner, "Sea view");
+        dubai.setLatitude(25.2048);
+        dubai.setLongitude(55.2708);
+        dubai.setLocation("Dubai Marina");
+        Property london = publishedListingWithOwnerAndCollections(owner, "Camden flat");
+        london.setLatitude(51.54);
+        london.setLongitude(-0.14);
+        london.setLocation("Camden, London");
+        london.setDescription("marina nearby");
+        flushAndClear();
+
+        assertEquals(List.of("Sea view"), titles(searchAround(51.5074, -0.1278, "marina", "dubai")));
+        assertEquals(List.of(), titles(searchAround(51.5074, -0.1278, "marina", "kilimani")));
+    }
+
+    @Test
+    @DisplayName("an exact title outranks a closer description mention")
+    void exactTitleOutranksACloserDescriptionMention() {
+        Property close = publishedListingNearNairobi(owner, "other", 0.001, 0);
+        close.setDescription("notes about kilimani");
+        Property named = publishedListingNearNairobi(owner, "kilimani", 0.05, 0);
+        named.setDescription("quiet");
+        flushAndClear();
+
+        assertEquals(List.of("kilimani", "other"), titles(searchAround(-1.2921, 36.8219, "kilimani")));
+    }
+
+    @Test
+    @DisplayName("a close typo matches the place, and an unrelated token does not")
+    void typoMatchesThePlaceAndGarbageDoesNot() {
+        Property named = publishedListingNearNairobi(owner, "Kilimani Heights", 0.01, 0);
+        named.setLocation("Kilimani, Nairobi");
+        flushAndClear();
+
+        assertEquals(List.of(), titles(searchAround(-1.2921, 36.8219, "kilmani")));
+        assertEquals(List.of("Kilimani Heights"), titles(fuzzyAround(-1.2921, 36.8219, "kilmani")));
+        assertEquals(List.of(), titles(fuzzyAround(-1.2921, 36.8219, "zzzz")));
+        assertEquals(List.of("Kilimani Heights"), titles(searchAround(-1.2921, 36.8219, "kili")));
+    }
+
+    @Test
+    @DisplayName("a typo of a place name still finds that place from another country")
+    void mistypedCityEscapesTheBrowsingBox() {
+        Property nairobi = publishedListingWithOwnerAndCollections(owner, "Garden flat");
+        nairobi.setLatitude(-1.2921);
+        nairobi.setLongitude(36.8219);
+        nairobi.setLocation("Kilimani, Nairobi");
+        flushAndClear();
+
+        // "kilmani" is one missing letter. A transposition in a five-letter
+        // name scores too close to unrelated pairs to accept.
+        assertEquals(List.of(), titles(searchAround(51.5074, -0.1278, "kilmani")));
+        assertEquals(List.of("Garden flat"), titles(fuzzyAround(51.5074, -0.1278, "kilmani")));
+    }
+
+    @Test
+    @DisplayName("relevance order pages without repeating or skipping")
+    void relevanceOrderPagesWithoutOverlap() {
+        publishedListingWithOwnerAndCollections(owner, "kilimani one");
+        publishedListingWithOwnerAndCollections(owner, "kilimani two");
+        publishedListingWithOwnerAndCollections(owner, "kilimani three");
+        flushAndClear();
+
+        List<Property> page0 = propertyRepository.filterPropertiesByRelevance(
+                null, null, null, null, null, null, null, null, null, null,
+                "kilimani", null, null, null, null, null,
+                null, null, null, null, PageRequest.of(0, 2));
+        List<Property> page1 = propertyRepository.filterPropertiesByRelevance(
+                null, null, null, null, null, null, null, null, null, null,
+                "kilimani", null, null, null, null, null,
+                null, null, null, null, PageRequest.of(1, 2));
+
+        assertEquals(2, page0.size());
+        assertEquals(1, page1.size());
+        assertTrue(java.util.Collections.disjoint(
+                page0.stream().map(Property::getId).toList(),
+                page1.stream().map(Property::getId).toList()));
+        assertEquals(3, page0.size() + page1.size());
+    }
+
+    @Test
+    @DisplayName("a wildcard character in a token does not match every listing")
+    void likeWildcardTokenIsLiteral() {
+        publishedListingWithOwnerAndCollections(owner, "ordinary");
+        flushAndClear();
+
+        List<Property> results = propertyRepository.filterProperties(
+                null, null, null, null, null, null, null, null, null, null,
+                "%", null, null, null, null, null,
+                null, null, null, null, PageRequest.of(0, 20));
+
+        assertEquals(List.of(), titles(results));
+    }
+
+    @Test
+    @DisplayName("an impossible price range matches nothing")
+    void conflictingPriceRangeMatchesNothing() {
+        publishedListingNearNairobi(owner, "priced", 0.01, 0);
+        flushAndClear();
+
+        List<Property> results = propertyRepository.filterProperties(
+                null, 50000.0, 1000.0, null, null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, PageRequest.of(0, 20));
+
+        assertEquals(List.of(), titles(results));
+    }
+
+    @Test
+    @DisplayName("token match stays selective as the published set grows")
+    void tokenMatchTimingOnAFewHundredListings() throws Exception {
+        for (int i = 0; i < 400; i++) {
+            listing(owner, "listing-" + i, "PUBLISHED", true, false);
+        }
+        Property hit = listing(owner, "zzkilimaniqq heights", "PUBLISHED", true, false);
+        flushAndClear();
+
+        long start = System.nanoTime();
+        List<Property> found = propertyRepository.filterProperties(
+                null, null, null, null, null, null, null, null, null, null,
+                "zzkilimaniqq", null, null, null, null, null,
+                null, null, null, null, PageRequest.of(0, 20));
+        long functionMs = (System.nanoTime() - start) / 1_000_000;
+        assertEquals(List.of(hit.getId()), found.stream().map(Property::getId).toList());
+
+        String functionPlan = explain("""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT id FROM properties
+                WHERE status = 'PUBLISHED' AND available = true
+                  AND roost_token_matches(title, building_name, location, description, house_type, nearby_facilities, 'zzkilimaniqq')
+                """);
+        long likeStart = System.nanoTime();
+        em.getEntityManager().createNativeQuery("""
+                SELECT id FROM properties
+                WHERE status = 'PUBLISHED' AND available = true
+                  AND lower(title) LIKE '%zzkilimaniqq%'
+                """).getResultList();
+        long likeMs = (System.nanoTime() - likeStart) / 1_000_000;
+        String likePlan = explain("""
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT id FROM properties
+                WHERE status = 'PUBLISHED' AND available = true
+                  AND lower(title) LIKE '%zzkilimaniqq%'
+                """);
+
+        String report = "functionQueryMs=" + functionMs
+                + "\nlikeQueryMs=" + likeMs
+                + "\n--- function plan ---\n" + functionPlan
+                + "\n--- like plan ---\n" + likePlan + "\n";
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of("target"));
+        java.nio.file.Files.writeString(java.nio.file.Path.of("target/search-bench.txt"), report);
+        assertTrue(functionMs < 2000, report);
+    }
+
+    private String explain(String sql) {
+        @SuppressWarnings("unchecked")
+        List<Object> rows = em.getEntityManager().createNativeQuery(sql).getResultList();
+        return rows.stream().map(Object::toString).reduce("", (a, b) -> a.isEmpty() ? b : a + "\n" + b);
     }
 }
