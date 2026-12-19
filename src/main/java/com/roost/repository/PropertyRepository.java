@@ -313,7 +313,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
      *
      * Matching and typos live in {@code roost_token_matches} (V20): substring
      * match on the searchable fields, plus a strict word-similarity typo on
-     * the title, building name, and location for tokens of 4+ characters.
+     * the title, building name, and location for tokens of 6+ characters.
      * Each token must match. Word order does not matter.
      */
     @Query("""
