@@ -63,6 +63,7 @@ class PropertyControllerAuthorizationTest {
     private static final String JSON = "application/json";
 
     private PropertyService propertyService;
+    private AdminListingService adminListingService;
     private MockMvc mockMvc;
 
     /** A landlord who owns the listing. */
@@ -77,10 +78,11 @@ class PropertyControllerAuthorizationTest {
     @BeforeEach
     void setUp() {
         propertyService = mock(PropertyService.class);
+        adminListingService = mock(AdminListingService.class);
 
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), adminListingService);
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -208,7 +210,8 @@ class PropertyControllerAuthorizationTest {
 
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isOk());
 
-        verify(propertyService).deleteProperty(LISTING_ID);
+        verify(adminListingService).deleteListing(admin, LISTING_ID, null);
+        verify(propertyService, never()).deleteProperty(anyLong());
     }
 
     @Test
@@ -219,7 +222,8 @@ class PropertyControllerAuthorizationTest {
 
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isOk());
 
-        verify(propertyService).deleteProperty(LISTING_ID);
+        verify(adminListingService).deleteListing(admin, LISTING_ID, null);
+        verify(propertyService, never()).deleteProperty(anyLong());
     }
 
     @Test
