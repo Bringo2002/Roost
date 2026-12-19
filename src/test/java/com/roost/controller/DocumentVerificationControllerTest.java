@@ -4,6 +4,7 @@ import com.roost.exception.GlobalExceptionHandler;
 import com.roost.model.Role;
 import com.roost.model.User;
 import com.roost.service.GeminiDocVerificationService;
+import com.roost.service.RateLimiterService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -68,7 +69,7 @@ class DocumentVerificationControllerTest {
     void setUp() {
         geminiService = mock(GeminiDocVerificationService.class);
 
-        mockMvc = MockMvcBuilders.standaloneSetup(new DocumentVerificationController(geminiService))
+        mockMvc = MockMvcBuilders.standaloneSetup(new DocumentVerificationController(geminiService, mock(RateLimiterService.class)))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter())

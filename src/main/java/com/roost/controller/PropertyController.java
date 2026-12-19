@@ -15,6 +15,7 @@ import com.roost.service.GpsReading;
 import com.roost.service.MediaUploadPolicy;
 import com.roost.service.MediaUrlPolicy;
 import com.roost.service.PropertyService;
+import com.roost.service.PropertySort;
 import com.roost.service.PropertyRiskService;
 import com.roost.service.RentEstimateService;
 import com.roost.service.RateLimiterService;
@@ -155,25 +156,26 @@ public class PropertyController {
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Double lat,
             @RequestParam(required = false) Double lng,
-            // Optional ordering. Absent keeps the existing behaviour (nearest
-            // first when lat/lng are sent, otherwise newest first). The only
-            // value today is "recommended": order by the stored ranking score,
-            // and then lat/lng no longer affect the order.
+            // Optional ordering: recommended, newest, price_asc or price_desc (see
+            // PropertySort). Absent keeps the existing behaviour: nearest first when
+            // lat/lng are sent, otherwise newest first. With an explicit order, lat/lng
+            // only bound the area that is searched; they never affect the order.
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
-        boolean recommended = false;
+        PropertySort order = null;
         if (sort != null && !sort.isBlank()) {
-            if (!"recommended".equalsIgnoreCase(sort.trim())) {
-                throw ApiException.badRequest("Unknown sort '" + sort + "'. Expected: recommended");
-            }
-            recommended = true;
+            order = PropertySort.fromParam(sort).orElseThrow(() ->
+                    ApiException.badRequest("Unknown sort '" + sort + "'. Expected: " + PropertySort.ACCEPTED));
         }
         // Always paginated: a bare request gets the first page of
         // DEFAULT_PAGE_SIZE, and size is capped at MAX_PAGE_SIZE.
         Pageable pageable = boundedPageable(page, size);
-        if (recommended) {
-            return PropertyResponseDto.from(propertyService.filterRecommended(type, minPrice, maxPrice, bedrooms, furnished, parking, wifi, water, security, verified, q, pageable));
+        if (order == PropertySort.RECOMMENDED) {
+            return PropertyResponseDto.from(propertyService.filterRecommended(type, minPrice, maxPrice, bedrooms, furnished, parking, wifi, water, security, verified, q, lat, lng, pageable));
+        }
+        if (order != null) {
+            return PropertyResponseDto.from(propertyService.filterOrdered(type, minPrice, maxPrice, bedrooms, furnished, parking, wifi, water, security, verified, q, lat, lng, order, pageable));
         }
         return PropertyResponseDto.from(propertyService.filter(type, minPrice, maxPrice, bedrooms, furnished, parking, wifi, water, security, verified, q, lat, lng, pageable));
     }
