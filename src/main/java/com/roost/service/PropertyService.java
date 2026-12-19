@@ -27,8 +27,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.regex.Pattern;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -150,11 +152,22 @@ public class PropertyService {
      * queries this dispatches to for why that matters). Sorts by
      * distance when lat/lng are both given, otherwise newest-first.
      */
+    /**
+     * One page of the public feed. With a position, pinned listings are
+     * limited to the same {@link #FILTER_DISTANCE_SORT_BBOX_KM} km area the
+     * filtered search uses, nearest first, so browsing in one city does not
+     * walk into listings pinned in another. A listing with no coordinates
+     * is kept and sorted last: it cannot be placed, and dropping it would
+     * hide it from every located browse. With no position the feed is
+     * newest-first and worldwide.
+     */
     public List<Property> getAllProperties(Double lat, Double lng, Pageable pageable) {
-        List<Property> results = (lat != null && lng != null)
-                ? propertyRepository.findByStatusPublishedPagedSortedByDistance(lat, lng, pageable)
-                : propertyRepository.findByStatusPublishedPaged(pageable);
-        return populateRatings(results);
+        if (lat == null || lng == null) {
+            return populateRatings(propertyRepository.findByStatusPublishedPaged(pageable));
+        }
+        BoundingBox area = BoundingBox.around(lat, lng, FILTER_DISTANCE_SORT_BBOX_KM);
+        return populateRatings(propertyRepository.findByStatusPublishedPagedSortedByDistance(
+                lat, lng, area.minLat(), area.maxLat(), area.minLng(), area.maxLng(), pageable));
     }
 
     /**
@@ -473,6 +486,10 @@ public class PropertyService {
      *  the same fail-open spirit as the rest of this endpoint. */
     private static final int MAX_SEARCH_TOKENS = 6;
 
+    /** Letters and digits in any script. Punctuation, emoji, and extra
+     *  spaces are separators, not tokens. */
+    private static final Pattern SEARCH_TOKEN_SPLIT = Pattern.compile("[^\\p{L}\\p{N}]+");
+
     /** Words to ignore even though the client-side parser already
      *  strips most of them -- kept here too since `q` can also arrive
      *  from a caller that didn't run it through PropertySearch (a
@@ -488,22 +505,26 @@ public class PropertyService {
 
     /**
      * Splits a raw free-text search string into up to
-     * {@link #MAX_SEARCH_TOKENS} lowercase, punctuation-stripped words,
-     * padded to exactly that many entries with nulls (a null token
-     * param means "no constraint" in the repository query -- see its
-     * doc). Duplicate and blank/stopword tokens are dropped so a
-     * query like "bedsitter bedsitter near kilimani" doesn't waste one
-     * of the six slots repeating itself, and an all-filler query like
-     * "a house for rent" ends up with zero real tokens (every slot
-     * null), matching everything rather than nothing.
+     * {@link #MAX_SEARCH_TOKENS} lowercase words, padded to exactly that
+     * many entries with nulls (a null token param means "no constraint"
+     * in the repository query -- see its doc).
+     *
+     * <p>Unicode letters and digits are kept, so a search for "São Paulo"
+     * still contains those words. Punctuation, emoji, and repeated spaces
+     * are separators. A token shorter than two characters is dropped: a
+     * single letter would match almost every listing through
+     * {@code LIKE '%a%'}. Duplicate and stop-word tokens are dropped, and
+     * an all-filler query like "a house for rent" ends up with zero real
+     * tokens (every slot null), matching everything rather than nothing.
      */
     static String[] tokenizeSearchQuery(String q) {
         String[] tokens = new String[MAX_SEARCH_TOKENS];
         if (q == null || q.isBlank()) return tokens;
 
-        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
-        for (String word : q.toLowerCase().split("[^a-z0-9]+")) {
-            if (word.isBlank() || SEARCH_STOP_WORDS.contains(word)) continue;
+        String normalized = Normalizer.normalize(q, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        for (String word : SEARCH_TOKEN_SPLIT.split(normalized)) {
+            if (word.length() < 2 || SEARCH_STOP_WORDS.contains(word)) continue;
             seen.add(word);
             if (seen.size() >= MAX_SEARCH_TOKENS) break;
         }
@@ -528,6 +549,18 @@ public class PropertyService {
      * client already pulled out price/house-type/etc. into the typed
      * params above) -- see PropertyRepository for what it matches
      * against and tokenizeSearchQuery for how it's split up.
+     *
+     * <p>With a text query and no explicit sort, rows are ordered by
+     * relevance (exact title and location above a description mention),
+     * then by distance when a position is known, then by id. The position
+     * still limits the area, except a listing whose location, building
+     * name, or exact title is what was typed: that listing is returned
+     * even when it sits outside the area, so a search for another city
+     * is not trapped by the device location.
+     *
+     * <p>A close typo is tried only when this first page came back empty
+     * and a token is at least six characters. The exact query stays a
+     * substring match so it can use the trigram indexes.
      */
     public List<Property> filter(String houseType, Double minPrice, Double maxPrice, Integer bedrooms,
                                  Boolean furnished, Boolean parking, Boolean wifi, Boolean water,
@@ -535,18 +568,33 @@ public class PropertyService {
                                  Double lat, Double lng, Pageable pageable) {
         String[] t = tokenizeSearchQuery(q);
         List<Property> results;
+        Double minLat = null, maxLat = null, minLng = null, maxLng = null;
         if (lat != null && lng != null) {
             BoundingBox bb = BoundingBox.around(lat, lng, FILTER_DISTANCE_SORT_BBOX_KM);
+            minLat = bb.minLat();
+            maxLat = bb.maxLat();
+            minLng = bb.minLng();
+            maxLng = bb.maxLng();
             results = propertyRepository.filterPropertiesSortedByDistance(houseType, minPrice, maxPrice, bedrooms,
                     furnished, parking, wifi, water, security, verified,
                     t[0], t[1], t[2], t[3], t[4], t[5], lat, lng,
-                    bb.minLat(), bb.maxLat(), bb.minLng(), bb.maxLng(),
+                    minLat, maxLat, minLng, maxLng,
                     pageable);
+        } else if (t[0] != null) {
+            results = propertyRepository.filterPropertiesByRelevance(houseType, minPrice, maxPrice, bedrooms,
+                    furnished, parking, wifi, water, security, verified,
+                    t[0], t[1], t[2], t[3], t[4], t[5],
+                    null, null, null, null,
+                    org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), pageable.getPageSize()));
         } else {
             results = propertyRepository.filterProperties(houseType, minPrice, maxPrice, bedrooms,
                     furnished, parking, wifi, water, security, verified,
-                    t[0], t[1], t[2], t[3], t[4], t[5], pageable);
+                    t[0], t[1], t[2], t[3], t[4], t[5],
+                    null, null, null, null,
+                    org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), PropertySort.NEWEST.order()));
         }
+        results = typosIfExactMissed(results, t, pageable, houseType, minPrice, maxPrice, bedrooms,
+                furnished, parking, wifi, water, security, verified, minLat, maxLat, minLng, maxLng);
         return populateRatings(results);
     }
 
@@ -554,18 +602,99 @@ public class PropertyService {
      * Paginated search ordered by the stored ranking score (see
      * ListingRankingFormula and ListingRankingTask) instead of newest-first.
      * Same filters and free-text matching as the {@code filter} overload above.
-     * Distance is not part of this ordering; a caller that wants nearest-first
-     * uses that overload with lat/lng.
+     *
+     * <p>When both lat and lng are given, only listings inside the same
+     * {@link #FILTER_DISTANCE_SORT_BBOX_KM} km area the nearest-first search uses are
+     * ranked. Without that bound the ranking spans every city, so a renter in
+     * Nairobi could be shown the top-scored listing in another country. The
+     * position bounds the area only; it does not affect the order. With no
+     * position there is no bound, as before.
      */
     public List<Property> filterRecommended(String houseType, Double minPrice, Double maxPrice, Integer bedrooms,
                                             Boolean furnished, Boolean parking, Boolean wifi, Boolean water,
-                                            Boolean security, Boolean verified, String q, Pageable pageable) {
+                                            Boolean security, Boolean verified, String q,
+                                            Double lat, Double lng, Pageable pageable) {
         String[] t = tokenizeSearchQuery(q);
-        return populateRatings(propertyRepository.filterPropertiesRecommended(
+        BoundingBox area = areaAround(lat, lng);
+        List<Property> results = propertyRepository.filterPropertiesRecommended(
                 houseType, minPrice, maxPrice, bedrooms,
                 furnished, parking, wifi, water, security, verified,
                 t[0], t[1], t[2], t[3], t[4], t[5],
-                ListingRankingFormula.UNSCORED_SCORE, pageable));
+                area == null ? null : area.minLat(), area == null ? null : area.maxLat(),
+                area == null ? null : area.minLng(), area == null ? null : area.maxLng(),
+                ListingRankingFormula.UNSCORED_SCORE, pageable);
+        results = typosIfExactMissed(results, t, pageable, houseType, minPrice, maxPrice, bedrooms,
+                furnished, parking, wifi, water, security, verified,
+                area == null ? null : area.minLat(), area == null ? null : area.maxLat(),
+                area == null ? null : area.minLng(), area == null ? null : area.maxLng());
+        return populateRatings(results);
+    }
+
+    /**
+     * Paginated search in one of the explicit {@link PropertySort} orders other than
+     * RECOMMENDED (which has its own query, see {@link #filterRecommended}). Same
+     * filters and free-text matching as {@link #filter}.
+     *
+     * <p>Unlike the default order, lat/lng never sort here; when both are given
+     * they only bound the area to the same {@link #FILTER_DISTANCE_SORT_BBOX_KM} km
+     * the other orders use, so switching order re-sorts the same set of listings.
+     */
+    public List<Property> filterOrdered(String houseType, Double minPrice, Double maxPrice, Integer bedrooms,
+                                        Boolean furnished, Boolean parking, Boolean wifi, Boolean water,
+                                        Boolean security, Boolean verified, String q,
+                                        Double lat, Double lng, PropertySort sort, Pageable pageable) {
+        if (sort == PropertySort.RECOMMENDED) {
+            throw new IllegalArgumentException("RECOMMENDED is ranked by filterRecommended, not sorted here");
+        }
+        String[] t = tokenizeSearchQuery(q);
+        BoundingBox area = areaAround(lat, lng);
+        List<Property> results = propertyRepository.filterProperties(
+                houseType, minPrice, maxPrice, bedrooms,
+                furnished, parking, wifi, water, security, verified,
+                t[0], t[1], t[2], t[3], t[4], t[5],
+                area == null ? null : area.minLat(), area == null ? null : area.maxLat(),
+                area == null ? null : area.minLng(), area == null ? null : area.maxLng(),
+                org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort.order()));
+        results = typosIfExactMissed(results, t, pageable, houseType, minPrice, maxPrice, bedrooms,
+                furnished, parking, wifi, water, security, verified,
+                area == null ? null : area.minLat(), area == null ? null : area.maxLat(),
+                area == null ? null : area.minLng(), area == null ? null : area.maxLng());
+        return populateRatings(results);
+    }
+
+    /**
+     * Runs the typo query only for an empty first page that contains a token
+     * long enough to be a safe typo. Later pages stay exact, so a typo cannot
+     * repeat at the top of page two.
+     */
+    private List<Property> typosIfExactMissed(List<Property> exact, String[] tokens, Pageable pageable,
+                                              String houseType, Double minPrice, Double maxPrice, Integer bedrooms,
+                                              Boolean furnished, Boolean parking, Boolean wifi, Boolean water,
+                                              Boolean security, Boolean verified,
+                                              Double minLat, Double maxLat, Double minLng, Double maxLng) {
+        if (pageable.getPageNumber() != 0 || !exact.isEmpty() || !hasTypoCandidate(tokens)) {
+            return exact;
+        }
+        return propertyRepository.filterPropertiesFuzzy(houseType, minPrice, maxPrice, bedrooms,
+                furnished, parking, wifi, water, security, verified,
+                tokens[0], tokens[1], tokens[2], tokens[3], tokens[4], tokens[5],
+                minLat, maxLat, minLng, maxLng,
+                org.springframework.data.domain.PageRequest.of(0, pageable.getPageSize()));
+    }
+
+    /** A token shorter than this is not a typo candidate. Five-letter words
+     *  collide too often ("house" and "horse" are one edit apart). */
+    private static boolean hasTypoCandidate(String[] tokens) {
+        for (String token : tokens) {
+            if (token != null && token.length() >= 6) return true;
+        }
+        return false;
+    }
+
+    /** The search area around a position, or null when the position is not fully known. */
+    private static BoundingBox areaAround(Double lat, Double lng) {
+        if (lat == null || lng == null) return null;
+        return BoundingBox.around(lat, lng, FILTER_DISTANCE_SORT_BBOX_KM);
     }
 
     public Property incrementViewCount(Long id) {

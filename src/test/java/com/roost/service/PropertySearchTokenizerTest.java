@@ -57,4 +57,27 @@ class PropertySearchTokenizerTest {
         String[] tokens = PropertyService.tokenizeSearchQuery("one two three four five six seven eight");
         assertThat(tokens).containsExactly("one", "two", "three", "four", "five", "six");
     }
+
+    @Test
+    void extraSpacesAndPunctuationCollapse() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("  kilimani!!   westlands  ");
+        assertThat(tokens[0]).isEqualTo("kilimani");
+        assertThat(tokens[1]).isEqualTo("westlands");
+        assertThat(tokens[2]).isNull();
+    }
+
+    @Test
+    void unicodeLettersAreKeptAndSingleCharactersAreDropped() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("São Paulo 2 🏠");
+        assertThat(tokens[0]).isEqualTo("são");
+        assertThat(tokens[1]).isEqualTo("paulo");
+        assertThat(tokens[2]).isNull();
+    }
+
+    @Test
+    void wordOrderIsPreservedUntilTheQueryIsMatched() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("marina dubai");
+        assertThat(tokens[0]).isEqualTo("marina");
+        assertThat(tokens[1]).isEqualTo("dubai");
+    }
 }

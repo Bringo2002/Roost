@@ -207,20 +207,27 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     List<Property> findByStatusPublishedPaged(Pageable pageable);
 
     /**
-     * Same as findByStatusPublishedPaged, but ordered by distance from
-     * (lat, lng) when the client has a device location. Deliberately
-     * does NOT require p.latitude/p.longitude to be non-null the way
-     * filterPropertiesSortedByDistance does -- this is the general
-     * browse feed, not a location search, so a listing missing
-     * coordinates still needs to appear (just sorted to the end, via the
-     * CASE fallback below, rather than silently dropped).
+     * One page of the public feed around a position. Pinned listings
+     * outside the box are left out, so a browse in one city does not
+     * continue into listings pinned in another. A listing with no
+     * coordinates is kept and sorted last: it cannot be placed in the
+     * box, and dropping it would hide it from every located browse.
+     * {@code id} breaks distance ties so a page boundary cannot repeat
+     * or skip a row.
      */
-    @Query("SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE p.status = 'PUBLISHED' " +
+    @Query("SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE p.status = 'PUBLISHED' AND (" +
+           "(p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND " +
+           "p.latitude BETWEEN :minLat AND :maxLat AND p.longitude BETWEEN :minLng AND :maxLng) " +
+           "OR p.latitude IS NULL OR p.longitude IS NULL) " +
            "ORDER BY (CASE WHEN p.latitude IS NULL OR p.longitude IS NULL THEN 999999 ELSE " +
-           GeoSql.DISTANCE_KM + " END) ASC")
+           GeoSql.DISTANCE_KM + " END) ASC, p.id ASC")
     List<Property> findByStatusPublishedPagedSortedByDistance(
             @Param("lat") double lat,
             @Param("lng") double lng,
+            @Param("minLat") double minLat,
+            @Param("maxLat") double maxLat,
+            @Param("minLng") double minLng,
+            @Param("maxLng") double maxLng,
             Pageable pageable);
 
     /**
@@ -291,6 +298,23 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
      * already extracts from the query text (furnished, parking, wifi,
      * water, security) go through the existing typed params above, not
      * `q`.
+     *
+     * Order: whatever Sort the caller puts on the Pageable (newest-first is
+     * Sort.by(DESC, "id"), price is Sort.by("price"), ...), so every order
+     * that is neither nearest nor ranked shares this one query. Include id as
+     * a tie-breaker or page boundaries can repeat or skip rows.
+     *
+     * Area: the optional minLat/maxLat/minLng/maxLng bounds work like the ones
+     * on filterPropertiesSortedByDistance. All four null means no area limit.
+     * When set, a listing outside the box is excluded unless
+     * {@code roost_search_escapes_area} says the query names that listing's
+     * location, building, or exact title. A description mention of another
+     * city does not escape the box.
+     *
+     * Matching and typos live in {@code roost_token_matches} (V20): substring
+     * match on the searchable fields, plus a strict word-similarity typo on
+     * the title, building name, and location for tokens of 4+ characters.
+     * Each token must match. Word order does not matter.
      */
     @Query("""
           SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
@@ -305,62 +329,40 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
           (:wifi IS NULL OR p.wifi = :wifi) AND
           (:water IS NULL OR p.water = :water) AND
           (:security IS NULL OR p.security = :security) AND
-          (:verified IS NULL OR p.verified = :verified)
-          AND (CAST(:token1 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token1 AS string), '%'))
-          ))
-          AND (CAST(:token2 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token2 AS string), '%'))
-          ))
-          AND (CAST(:token3 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token3 AS string), '%'))
-          ))
-          AND (CAST(:token4 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token4 AS string), '%'))
-          ))
-          AND (CAST(:token5 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token5 AS string), '%'))
-          ))
-          AND (CAST(:token6 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token6 AS string), '%'))
-          ))
-          ORDER BY p.id DESC
+          (:verified IS NULL OR p.verified = :verified) AND
+          (
+            (:minLat IS NULL AND :maxLat IS NULL AND :minLng IS NULL AND :maxLng IS NULL)
+            OR (
+              p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+              AND p.latitude >= :minLat AND p.latitude <= :maxLat
+              AND p.longitude >= :minLng AND p.longitude <= :maxLng
+            )
+            OR function('roost_search_escapes_area', p.title, p.buildingName, p.location, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) = true
+          )
+          AND (CAST(:token1 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token1 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token1 AS string)) = true)
+          )
+          AND (CAST(:token2 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token2 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token2 AS string)) = true)
+          )
+          AND (CAST(:token3 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token3 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token3 AS string)) = true)
+          )
+          AND (CAST(:token4 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token4 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token4 AS string)) = true)
+          )
+          AND (CAST(:token5 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token5 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token5 AS string)) = true)
+          )
+          AND (CAST(:token6 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
+          )
           """)
     List<Property> filterProperties(
             @Param("houseType") String houseType,
@@ -379,14 +381,176 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
             @Param("token4") String token4,
             @Param("token5") String token5,
             @Param("token6") String token6,
+            @Param("minLat") Double minLat,
+            @Param("maxLat") Double maxLat,
+            @Param("minLng") Double minLng,
+            @Param("maxLng") Double maxLng,
+            Pageable pageable);
+
+    /**
+     * Same rows as {@link #filterProperties}, ordered by text relevance
+     * ({@code roost_search_rank}) then newest id. Callers pass an unsorted
+     * pageable: the ORDER BY lives here. With no tokens the rank is 0 and
+     * the order is newest-first, but {@link #filterProperties} is the method
+     * that honours an explicit price or newest sort.
+     */
+    @Query("""
+          SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
+          p.status = 'PUBLISHED' AND
+          p.available = true AND
+          (:houseType IS NULL OR p.houseType = :houseType) AND
+          (:minPrice IS NULL OR p.price >= :minPrice) AND
+          (:maxPrice IS NULL OR p.price <= :maxPrice) AND
+          (:bedrooms IS NULL OR p.bedrooms >= :bedrooms) AND
+          (:furnished IS NULL OR p.furnished = :furnished) AND
+          (:parking IS NULL OR p.parking = :parking) AND
+          (:wifi IS NULL OR p.wifi = :wifi) AND
+          (:water IS NULL OR p.water = :water) AND
+          (:security IS NULL OR p.security = :security) AND
+          (:verified IS NULL OR p.verified = :verified) AND
+          (
+            (:minLat IS NULL AND :maxLat IS NULL AND :minLng IS NULL AND :maxLng IS NULL)
+            OR (
+              p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+              AND p.latitude >= :minLat AND p.latitude <= :maxLat
+              AND p.longitude >= :minLng AND p.longitude <= :maxLng
+            )
+            OR function('roost_search_escapes_area', p.title, p.buildingName, p.location, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) = true
+          )
+          AND (CAST(:token1 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token1 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token1 AS string)) = true)
+          )
+          AND (CAST(:token2 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token2 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token2 AS string)) = true)
+          )
+          AND (CAST(:token3 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token3 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token3 AS string)) = true)
+          )
+          AND (CAST(:token4 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token4 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token4 AS string)) = true)
+          )
+          AND (CAST(:token5 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token5 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token5 AS string)) = true)
+          )
+          AND (CAST(:token6 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
+          )
+          ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, p.id DESC
+          """)
+    List<Property> filterPropertiesByRelevance(
+            @Param("houseType") String houseType,
+            @Param("minPrice") Double minPrice,
+            @Param("maxPrice") Double maxPrice,
+            @Param("bedrooms") Integer bedrooms,
+            @Param("furnished") Boolean furnished,
+            @Param("parking") Boolean parking,
+            @Param("wifi") Boolean wifi,
+            @Param("water") Boolean water,
+            @Param("security") Boolean security,
+            @Param("verified") Boolean verified,
+            @Param("token1") String token1,
+            @Param("token2") String token2,
+            @Param("token3") String token3,
+            @Param("token4") String token4,
+            @Param("token5") String token5,
+            @Param("token6") String token6,
+            @Param("minLat") Double minLat,
+            @Param("maxLat") Double maxLat,
+            @Param("minLng") Double minLng,
+            @Param("maxLng") Double maxLng,
+            Pageable pageable);
+
+    /**
+     * Same filters as {@link #filterPropertiesByRelevance}, but a token may
+     * also be a close typo of a word in the title, building name, or location.
+     * The service calls this only when the exact query returned nothing on
+     * the first page, so the per-word similarity check stays off the hot path.
+     * Ordered by the same relevance rank, then newest id.
+     */
+    @Query("""
+          SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
+          p.status = 'PUBLISHED' AND
+          p.available = true AND
+          (:houseType IS NULL OR p.houseType = :houseType) AND
+          (:minPrice IS NULL OR p.price >= :minPrice) AND
+          (:maxPrice IS NULL OR p.price <= :maxPrice) AND
+          (:bedrooms IS NULL OR p.bedrooms >= :bedrooms) AND
+          (:furnished IS NULL OR p.furnished = :furnished) AND
+          (:parking IS NULL OR p.parking = :parking) AND
+          (:wifi IS NULL OR p.wifi = :wifi) AND
+          (:water IS NULL OR p.water = :water) AND
+          (:security IS NULL OR p.security = :security) AND
+          (:verified IS NULL OR p.verified = :verified) AND
+          (
+            (:minLat IS NULL AND :maxLat IS NULL AND :minLng IS NULL AND :maxLng IS NULL)
+            OR (
+              p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+              AND p.latitude >= :minLat AND p.latitude <= :maxLat
+              AND p.longitude >= :minLng AND p.longitude <= :maxLng
+            )
+            OR function('roost_search_escapes_area', p.title, p.buildingName, p.location, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) = true
+          )
+          AND (CAST(:token1 AS string) IS NULL OR
+              function('roost_token_matches_fuzzy', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token1 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token1 AS string)) = true)
+          )
+          AND (CAST(:token2 AS string) IS NULL OR
+              function('roost_token_matches_fuzzy', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token2 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token2 AS string)) = true)
+          )
+          AND (CAST(:token3 AS string) IS NULL OR
+              function('roost_token_matches_fuzzy', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token3 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token3 AS string)) = true)
+          )
+          AND (CAST(:token4 AS string) IS NULL OR
+              function('roost_token_matches_fuzzy', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token4 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token4 AS string)) = true)
+          )
+          AND (CAST(:token5 AS string) IS NULL OR
+              function('roost_token_matches_fuzzy', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token5 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token5 AS string)) = true)
+          )
+          AND (CAST(:token6 AS string) IS NULL OR
+              function('roost_token_matches_fuzzy', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
+          )
+          ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, p.id DESC
+          """)
+    List<Property> filterPropertiesFuzzy(
+            @Param("houseType") String houseType,
+            @Param("minPrice") Double minPrice,
+            @Param("maxPrice") Double maxPrice,
+            @Param("bedrooms") Integer bedrooms,
+            @Param("furnished") Boolean furnished,
+            @Param("parking") Boolean parking,
+            @Param("wifi") Boolean wifi,
+            @Param("water") Boolean water,
+            @Param("security") Boolean security,
+            @Param("verified") Boolean verified,
+            @Param("token1") String token1,
+            @Param("token2") String token2,
+            @Param("token3") String token3,
+            @Param("token4") String token4,
+            @Param("token5") String token5,
+            @Param("token6") String token6,
+            @Param("minLat") Double minLat,
+            @Param("maxLat") Double maxLat,
+            @Param("minLng") Double minLng,
+            @Param("maxLng") Double maxLng,
             Pageable pageable);
 
     /**
      * Same filters and free-text matching as the token-bearing
-     * filterProperties above, ordered by the stored ranking score
-     * (ListingRankScore, refreshed hourly by ListingRankingTask) instead of
-     * newest-first. Highest score first; ties break newest-first so paging
-     * stays stable.
+     * filterProperties above, ordered by text relevance and then the stored ranking score
+     * (ListingRankScore, refreshed hourly by ListingRankingTask). With no
+     * text tokens the relevance rank is 0, so the order is the score, highest
+     * first, and ties break newest-first so paging stays stable.
      *
      * A listing with no score row yet (published since the last run) is
      * ordered as if it scored {@code unscoredScore}, so a brand-new listing
@@ -402,6 +566,9 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
      * Scores can change between two page requests (the job runs hourly), so
      * a listing may appear on two pages or none when it happens mid-scroll.
      * Callers must pass an unsorted Pageable -- the ORDER BY lives here.
+     *
+     * Area bounds (minLat/maxLat/minLng/maxLng) behave as on filterProperties:
+     * all null means no limit, and a bound excludes ungeocoded listings.
      */
     @Query("""
           SELECT p FROM Property p LEFT JOIN FETCH p.owner
@@ -417,62 +584,41 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
           (:wifi IS NULL OR p.wifi = :wifi) AND
           (:water IS NULL OR p.water = :water) AND
           (:security IS NULL OR p.security = :security) AND
-          (:verified IS NULL OR p.verified = :verified)
-          AND (CAST(:token1 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token1 AS string), '%'))
-          ))
-          AND (CAST(:token2 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token2 AS string), '%'))
-          ))
-          AND (CAST(:token3 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token3 AS string), '%'))
-          ))
-          AND (CAST(:token4 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token4 AS string), '%'))
-          ))
-          AND (CAST(:token5 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token5 AS string), '%'))
-          ))
-          AND (CAST(:token6 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token6 AS string), '%'))
-          ))
-          ORDER BY COALESCE(r.score, :unscoredScore) DESC, p.id DESC
+          (:verified IS NULL OR p.verified = :verified) AND
+          (
+            (:minLat IS NULL AND :maxLat IS NULL AND :minLng IS NULL AND :maxLng IS NULL)
+            OR (
+              p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+              AND p.latitude >= :minLat AND p.latitude <= :maxLat
+              AND p.longitude >= :minLng AND p.longitude <= :maxLng
+            )
+            OR function('roost_search_escapes_area', p.title, p.buildingName, p.location, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) = true
+          )
+          AND (CAST(:token1 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token1 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token1 AS string)) = true)
+          )
+          AND (CAST(:token2 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token2 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token2 AS string)) = true)
+          )
+          AND (CAST(:token3 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token3 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token3 AS string)) = true)
+          )
+          AND (CAST(:token4 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token4 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token4 AS string)) = true)
+          )
+          AND (CAST(:token5 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token5 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token5 AS string)) = true)
+          )
+          AND (CAST(:token6 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
+          )
+          ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, COALESCE(r.score, :unscoredScore) DESC, p.id DESC
           """)
     List<Property> filterPropertiesRecommended(
             @Param("houseType") String houseType,
@@ -491,6 +637,10 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
             @Param("token4") String token4,
             @Param("token5") String token5,
             @Param("token6") String token6,
+            @Param("minLat") Double minLat,
+            @Param("maxLat") Double maxLat,
+            @Param("minLng") Double minLng,
+            @Param("maxLng") Double maxLng,
             @Param("unscoredScore") double unscoredScore,
             Pageable pageable);
 
@@ -500,16 +650,14 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
      * see that method's doc for the `q`/token parameters.
      *
      * The optional bounding-box params (minLat/maxLat/minLng/maxLng)
-     * work exactly like findNearby's: a cheap rectangular pre-filter
-     * (computed in PropertyService from the user's position and a
-     * generous radius) that eliminates rows far outside the search
-     * area before the expensive trig distance calculation runs. When
-     * all four are null the BETWEEN clauses reduce to TRUE and every
-     * geocoded row is evaluated, matching the previous behaviour.
+     * are a rectangular pre-filter around the caller's position. A
+     * listing outside that box is still returned when the query names
+     * its location, building, or exact title. When all four bounds are
+     * null there is no area limit.
      *
-     * The ORDER BY now includes p.id ASC as a tie-breaker so listings
-     * at the same distance keep a stable order across pages -- without
-     * it, equal-distance rows could repeat or skip on a page boundary.
+     * Order is text relevance, then distance, then id. With no text
+     * tokens the relevance is 0, so the order is nearest-first and id
+     * breaks ties. A listing with no coordinates sorts after pinned ones.
      */
     @Query("""
           SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
@@ -525,66 +673,40 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
           (:water IS NULL OR p.water = :water) AND
           (:security IS NULL OR p.security = :security) AND
           (:verified IS NULL OR p.verified = :verified) AND
-          p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND
-          (:minLat IS NULL OR p.latitude >= :minLat) AND
-          (:maxLat IS NULL OR p.latitude <= :maxLat) AND
-          (:minLng IS NULL OR p.longitude >= :minLng) AND
-          (:maxLng IS NULL OR p.longitude <= :maxLng)
-          AND (CAST(:token1 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token1 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token1 AS string), '%'))
-          ))
-          AND (CAST(:token2 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token2 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token2 AS string), '%'))
-          ))
-          AND (CAST(:token3 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token3 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token3 AS string), '%'))
-          ))
-          AND (CAST(:token4 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token4 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token4 AS string), '%'))
-          ))
-          AND (CAST(:token5 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token5 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token5 AS string), '%'))
-          ))
-          AND (CAST(:token6 AS string) IS NULL OR (
-              LOWER(p.title) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.buildingName, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(p.location) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.houseType, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              LOWER(COALESCE(p.nearbyFacilities, '')) LIKE CONCAT('%', CAST(:token6 AS string), '%') OR
-              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND LOWER(ca) LIKE CONCAT('%', CAST(:token6 AS string), '%'))
-          ))
-          """ + "ORDER BY " + GeoSql.DISTANCE_KM + " ASC, p.id ASC")
+          (
+            (:minLat IS NULL AND :maxLat IS NULL AND :minLng IS NULL AND :maxLng IS NULL)
+            OR (
+              p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+              AND p.latitude >= :minLat AND p.latitude <= :maxLat
+              AND p.longitude >= :minLng AND p.longitude <= :maxLng
+            )
+            OR function('roost_search_escapes_area', p.title, p.buildingName, p.location, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) = true
+          )
+          AND (CAST(:token1 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token1 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token1 AS string)) = true)
+          )
+          AND (CAST(:token2 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token2 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token2 AS string)) = true)
+          )
+          AND (CAST(:token3 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token3 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token3 AS string)) = true)
+          )
+          AND (CAST(:token4 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token4 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token4 AS string)) = true)
+          )
+          AND (CAST(:token5 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token5 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token5 AS string)) = true)
+          )
+          AND (CAST(:token6 AS string) IS NULL OR
+              function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
+              EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
+          )
+          """ + " ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, " + GeoSql.DISTANCE_KM + " ASC, p.id ASC")
     List<Property> filterPropertiesSortedByDistance(
             @Param("houseType") String houseType,
             @Param("minPrice") Double minPrice,
