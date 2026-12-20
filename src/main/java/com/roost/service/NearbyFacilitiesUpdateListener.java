@@ -12,9 +12,9 @@ import static com.roost.config.AsyncConfig.ENRICHMENT_EXECUTOR;
  * Populates Property.nearbyFacilities right after GPS verification, off the
  * request thread (see AsyncConfig) and only once the verification
  * transaction has committed (AFTER_COMMIT), so the verification request
- * itself never waits on Overpass.
+ * itself never waits on the place lookup.
  *
- * Best-effort: if Overpass can't answer even after retries, nothing is
+ * Best-effort: if the place lookup can't answer, nothing is
  * stored and NearbyFacilitiesBackfillTask picks the listing up later.
  * The work itself lives in NearbyFacilitiesEnricher.
  */

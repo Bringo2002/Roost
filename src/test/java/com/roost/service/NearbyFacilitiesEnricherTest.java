@@ -19,20 +19,20 @@ import static org.mockito.Mockito.*;
 class NearbyFacilitiesEnricherTest {
 
     @Mock
-    private NearbyFacilitiesService nearbyFacilitiesService;
+    private FacilitySource facilitySource;
     @Mock
     private PropertyRepository propertyRepository;
 
     private NearbyFacilitiesEnricher enricher;
 
     private NearbyFacilitiesEnricher newEnricher() {
-        return new NearbyFacilitiesEnricher(nearbyFacilitiesService, propertyRepository);
+        return new NearbyFacilitiesEnricher(facilitySource, propertyRepository);
     }
 
     @Test
     void storesFacilitiesAsJsonAndReturnsTrueOnSuccess() {
-        var facility = new NearbyFacilitiesService.Facility("TRM Mall", "mall", 600.0, -1.29, 36.82);
-        when(nearbyFacilitiesService.lookup(-1.28, 36.81)).thenReturn(Optional.of(List.of(facility)));
+        var facility = new Facility("TRM Mall", "mall", 600.0, -1.29, 36.82);
+        when(facilitySource.lookup(-1.28, 36.81)).thenReturn(Optional.of(List.of(facility)));
         when(propertyRepository.updateNearbyFacilities(eq(42L), anyString())).thenReturn(1);
         enricher = newEnricher();
 
@@ -47,7 +47,7 @@ class NearbyFacilitiesEnricherTest {
 
     @Test
     void storesAnEmptyJsonArrayWhenGenuinelyNothingNearby() {
-        when(nearbyFacilitiesService.lookup(-1.28, 36.81)).thenReturn(Optional.of(List.of()));
+        when(facilitySource.lookup(-1.28, 36.81)).thenReturn(Optional.of(List.of()));
         when(propertyRepository.updateNearbyFacilities(eq(42L), anyString())).thenReturn(1);
         enricher = newEnricher();
 
@@ -57,7 +57,7 @@ class NearbyFacilitiesEnricherTest {
 
     @Test
     void doesNotWriteAnythingWhenLookupFails() {
-        when(nearbyFacilitiesService.lookup(-1.28, 36.81)).thenReturn(Optional.empty());
+        when(facilitySource.lookup(-1.28, 36.81)).thenReturn(Optional.empty());
         enricher = newEnricher();
 
         boolean result = enricher.enrich(42L, -1.28, 36.81);
@@ -68,7 +68,7 @@ class NearbyFacilitiesEnricherTest {
 
     @Test
     void returnsFalseIfTheRowWasGoneByTheTimeItWroteBack() {
-        when(nearbyFacilitiesService.lookup(-1.28, 36.81)).thenReturn(Optional.of(List.of()));
+        when(facilitySource.lookup(-1.28, 36.81)).thenReturn(Optional.of(List.of()));
         when(propertyRepository.updateNearbyFacilities(eq(42L), anyString())).thenReturn(0); // no row matched
         enricher = newEnricher();
 
