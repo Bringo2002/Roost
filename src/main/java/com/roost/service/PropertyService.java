@@ -62,7 +62,6 @@ public class PropertyService {
     private final CommunityCheckRepository communityCheckRepository;
     private final ApplicationRepository applicationRepository;
     private final FirebasePushService firebasePushService;
-    private final NearbyFacilitiesService nearbyFacilitiesService;
     private final PropertyRiskService propertyRiskService;
     private final ApplicationEventPublisher eventPublisher;
     private final GpsReadingPolicy gpsReadingPolicy;
@@ -86,7 +85,7 @@ public class PropertyService {
     public PropertyService(PropertyRepository propertyRepository, UserRepository userRepository,
                             ReviewRepository reviewRepository, PropertyReportRepository propertyReportRepository,
                             CommunityCheckRepository communityCheckRepository, ApplicationRepository applicationRepository,
-                            FirebasePushService firebasePushService, NearbyFacilitiesService nearbyFacilitiesService,
+                            FirebasePushService firebasePushService,
                             PropertyRiskService propertyRiskService, ApplicationEventPublisher eventPublisher,
                             GpsReadingPolicy gpsReadingPolicy, AddressAreaCheck addressAreaCheck,
                             ComparableListingFinder comparableListingFinder,
@@ -100,7 +99,6 @@ public class PropertyService {
         this.reviewRepository = reviewRepository;
         this.propertyReportRepository = propertyReportRepository;
         this.firebasePushService = firebasePushService;
-        this.nearbyFacilitiesService = nearbyFacilitiesService;
         this.propertyRiskService = propertyRiskService;
         this.eventPublisher = eventPublisher;
         this.gpsReadingPolicy = gpsReadingPolicy;
@@ -365,8 +363,8 @@ public class PropertyService {
 
         // Nearby facilities are a nice-to-have shown on the listing, not
         // something the verification request itself should wait on --
-        // Overpass is a free, best-effort third party with no SLA and up
-        // to a 10s timeout. Publish an event instead of calling it here;
+        // OpenStreetMap is a free, best-effort third party with no SLA and
+        // a rate limit. Publish an event instead of calling it here;
         // NearbyFacilitiesUpdateListener picks it up asynchronously once
         // this transaction has committed and populates the field
         // out-of-band. See that class for the full rationale.
@@ -377,7 +375,7 @@ public class PropertyService {
     }
 
     /** Great-circle distance between two coordinates, in meters. */
-    // Distance math now lives in GeoUtils (shared with NearbyFacilitiesService).
+    // Distance math now lives in GeoUtils (shared with NominatimFacilitySource).
 
     /** Re-checks verification for every listing owned by [owner] -- called
      *  when their phone verification status changes, since that's a

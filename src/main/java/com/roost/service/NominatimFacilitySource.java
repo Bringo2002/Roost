@@ -1,12 +1,10 @@
 package com.roost.service;
 
-import com.roost.service.NearbyFacilitiesService.Facility;
 import com.roost.service.PlaceFinder.FoundPlace;
 import com.roost.service.PlaceFinder.PlaceKind;
 import com.roost.util.GeoUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -17,9 +15,9 @@ import java.util.Optional;
 /**
  * Finds a listing's closest mall, hospital, supermarket, pharmacy and school
  * through {@link PlaceFinder} (OpenStreetMap's Nominatim, which the server can
- * reach). It is the source the app uses; the Overpass-based
- * {@link NearbyFacilitiesService} is not reachable from the server's address,
- * so nothing was ever stored.
+ * reach). It is the only {@link FacilitySource}. An earlier source built on
+ * Overpass was removed: Overpass was not reachable from the server's address,
+ * so it never stored anything.
  *
  * <p>The app shows a server list in place of its own Google lookup whenever the
  * server has any, so this list has to cover what renters use. These five are
@@ -34,7 +32,6 @@ import java.util.Optional;
  * half-answer is never stored as the final one.
  */
 @Service
-@Primary
 public class NominatimFacilitySource implements FacilitySource {
 
     private static final Logger log = LoggerFactory.getLogger(NominatimFacilitySource.class);

@@ -13,10 +13,10 @@ import java.util.List;
 /**
  * Fills in nearby facilities for GPS-verified listings that never got them:
  * everything verified before the feature existed, plus any listing whose
- * post-verification lookup failed (Overpass down).
+ * post-verification lookup failed (place search down).
  *
  * Works through a small batch per run, one listing at a time with a pause
- * between lookups -- Overpass is a free shared service, so this stays well
+ * between lookups -- OpenStreetMap's Nominatim is a free shared service, so this stays well
  * inside its fair-use limits -- and stops the run early if lookups keep
  * failing, rather than hammering an unavailable service. When nothing is
  * left the run is a single cheap query.

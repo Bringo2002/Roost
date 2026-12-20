@@ -1,6 +1,5 @@
 package com.roost.service;
 
-import com.roost.service.NearbyFacilitiesService.Facility;
 import com.roost.service.PlaceFinder.FoundPlace;
 import com.roost.service.PlaceFinder.PlaceKind;
 import org.junit.jupiter.api.DisplayName;

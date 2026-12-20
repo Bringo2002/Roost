@@ -16,5 +16,5 @@ public interface FacilitySource {
      *         the lookup could not be completed, so the caller must not store
      *         it as "nothing nearby" and should try again later
      */
-    Optional<List<NearbyFacilitiesService.Facility>> lookup(double lat, double lng);
+    Optional<List<Facility>> lookup(double lat, double lng);
 }
