@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,7 +48,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>These tests record the current behaviour; they do not argue for it.
  * The listing write endpoints (confirm, verify-gps, update, availability,
  * publish) require the caller to hold the {@code LANDLORD} role <em>and</em>
- * to be the listing's owner. Delete additionally lets a platform admin act.
+ * to be the listing's owner. Delete additionally lets a platform admin act, through
+ * the audited admin path rather than the owner's direct delete.
  * Reading a non-published listing through the detail endpoint is limited to
  * its owner, with no role requirement. A listing with no owner can be
  * acted on by nobody except an admin deleting it.
@@ -183,29 +185,30 @@ class PropertyControllerAuthorizationTest {
         verifyChanged(action);
     }
 
-    // ── Delete: the owner or a platform admin ───────────────────────────────
+    // ── Delete: the owner directly, or a platform admin through the audited path ──
 
     @Test
     @DisplayName("DELETE /api/properties/{id} by an anonymous caller is 401")
     void delete_anonymousCallerGets401() throws Exception {
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isUnauthorized());
 
-        verify(propertyService, never()).deleteProperty(anyLong());
+        verifyNothingDeleted();
     }
 
     @Test
-    @DisplayName("DELETE /api/properties/{id} by the owning landlord deletes the listing")
-    void delete_owningLandlordSucceeds() throws Exception {
+    @DisplayName("DELETE /api/properties/{id} by the owning landlord deletes the listing directly")
+    void delete_owningLandlordDeletesDirectly() throws Exception {
         authenticateAs(owner);
 
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isOk());
 
         verify(propertyService).deleteProperty(LISTING_ID);
+        verifyNoInteractions(adminListingService);
     }
 
     @Test
-    @DisplayName("DELETE /api/properties/{id} by a platform admin deletes someone else's listing")
-    void delete_adminSucceedsOnAnOwnedListing() throws Exception {
+    @DisplayName("DELETE /api/properties/{id} by a platform admin goes through the audited admin path")
+    void delete_adminDeletesThroughTheAuditedPath() throws Exception {
         authenticateAs(admin);
 
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isOk());
@@ -215,7 +218,18 @@ class PropertyControllerAuthorizationTest {
     }
 
     @Test
-    @DisplayName("DELETE /api/properties/{id} by a platform admin deletes a listing that has no owner")
+    @DisplayName("DELETE /api/properties/{id} passes a platform admin's reason on to the audit log")
+    void delete_adminReasonIsPassedOn() throws Exception {
+        authenticateAs(admin);
+
+        mockMvc.perform(delete(LISTING_URL).param("reason", "duplicate listing"))
+                .andExpect(status().isOk());
+
+        verify(adminListingService).deleteListing(admin, LISTING_ID, "duplicate listing");
+    }
+
+    @Test
+    @DisplayName("DELETE /api/properties/{id} by a platform admin also works on a listing that has no owner")
     void delete_adminSucceedsOnAListingWithoutOwner() throws Exception {
         listing.setOwner(null);
         authenticateAs(admin);
@@ -223,7 +237,6 @@ class PropertyControllerAuthorizationTest {
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isOk());
 
         verify(adminListingService).deleteListing(admin, LISTING_ID, null);
-        verify(propertyService, never()).deleteProperty(anyLong());
     }
 
     @Test
@@ -233,7 +246,7 @@ class PropertyControllerAuthorizationTest {
 
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isForbidden());
 
-        verify(propertyService, never()).deleteProperty(anyLong());
+        verifyNothingDeleted();
     }
 
     @Test
@@ -243,7 +256,7 @@ class PropertyControllerAuthorizationTest {
 
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isForbidden());
 
-        verify(propertyService, never()).deleteProperty(anyLong());
+        verifyNothingDeleted();
     }
 
     @Test
@@ -254,7 +267,7 @@ class PropertyControllerAuthorizationTest {
 
         mockMvc.perform(delete(LISTING_URL)).andExpect(status().isForbidden());
 
-        verify(propertyService, never()).deleteProperty(anyLong());
+        verifyNothingDeleted();
     }
 
     // ── Detail: who can see a listing that is not published ─────────────────
@@ -373,6 +386,11 @@ class PropertyControllerAuthorizationTest {
             case "publish" -> verify(propertyService).publishDraft(LISTING_ID);
             default -> throw new IllegalArgumentException("No change check for: " + action);
         }
+    }
+
+    private void verifyNothingDeleted() {
+        verify(propertyService, never()).deleteProperty(anyLong());
+        verifyNoInteractions(adminListingService);
     }
 
     private void verifyNothingChanged(String action) {
