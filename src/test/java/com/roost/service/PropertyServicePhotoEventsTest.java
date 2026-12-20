@@ -36,7 +36,6 @@ class PropertyServicePhotoEventsTest {
     @Mock private com.roost.repository.CommunityCheckRepository communityCheckRepository;
     @Mock private com.roost.repository.ApplicationRepository applicationRepository;
     @Mock private FirebasePushService firebasePushService;
-    @Mock private NearbyFacilitiesService nearbyFacilitiesService;
     @Mock private PropertyRiskService propertyRiskService;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
     @Mock private GpsReadingPolicy gpsReadingPolicy;

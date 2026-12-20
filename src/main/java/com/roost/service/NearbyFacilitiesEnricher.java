@@ -13,7 +13,7 @@ import java.util.Optional;
  * Looks up a listing's nearby facilities and stores them.
  *
  * Deliberately NOT @Transactional: the lookup can spend tens of seconds in
- * Overpass retries, and holding a database connection open for that would
+ * place-search retries, and holding a database connection open for that would
  * starve the pool. The database is touched only at the very end, by one
  * short single-statement update.
  *
@@ -37,12 +37,12 @@ public class NearbyFacilitiesEnricher {
 
     /**
      * @return true if facilities (possibly an empty list, meaning
-     *         "genuinely nothing nearby") were stored; false if Overpass
-     *         couldn't answer, in which case NOTHING is written so the
+     *         "genuinely nothing nearby") were stored; false if the
+     *         place lookup couldn't answer, in which case NOTHING is written so the
      *         listing stays eligible for the backfill to retry later.
      */
     public boolean enrich(Long propertyId, double lat, double lng) {
-        Optional<List<NearbyFacilitiesService.Facility>> facilities = facilitySource.lookup(lat, lng);
+        Optional<List<Facility>> facilities = facilitySource.lookup(lat, lng);
         if (facilities.isEmpty()) {
             log.warn("Nearby facilities unavailable for property {}; leaving unset to retry later", propertyId);
             return false;
