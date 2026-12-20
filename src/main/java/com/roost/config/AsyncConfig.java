@@ -12,8 +12,8 @@ import java.util.concurrent.Executor;
 
 /**
  * Enables {@code @Async} for background work that must not run on a
- * request thread -- e.g. the Overpass API lookup in
- * NearbyFacilitiesService, which can take up to its own 10s timeout and
+ * request thread -- e.g. the OpenStreetMap place lookup in
+ * NominatimFacilitySource, which makes several throttled requests and
  * has no business making a GPS-verification request wait on it.
  *
  * A small dedicated pool, distinct from Spring's default
