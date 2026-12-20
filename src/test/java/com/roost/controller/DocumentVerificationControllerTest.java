@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -44,7 +46,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * The endpoint requires the {@code LANDLORD} role and nothing else: an
  * anonymous caller gets 401, a tenant or a platform admin gets 403. The name
  * the document is compared against always comes from the signed-in account,
- * never from the request body.
+ * never from the request body. Each landlord may make ten attempts an hour; every
+ * attempt counts, including one that turns out to be unusable, and the eleventh
+ * gets 429 before anything is sent to the checker.
  *
  * <p>The target design makes document submission independent of the global
  * landlord role, so this gate is expected to change. Until then, every case
@@ -58,7 +62,10 @@ class DocumentVerificationControllerTest {
     private static final byte[] IMAGE = "fake-image-bytes".getBytes(StandardCharsets.UTF_8);
     private static final String IMAGE_BASE64 = Base64.getEncoder().encodeToString(IMAGE);
 
+    private static final String LANDLORD_RATE_KEY = "doc-verify:user:1";
+
     private GeminiDocVerificationService geminiService;
+    private RateLimiterService rateLimiterService;
     private MockMvc mockMvc;
 
     private User landlord;
@@ -68,8 +75,10 @@ class DocumentVerificationControllerTest {
     @BeforeEach
     void setUp() {
         geminiService = mock(GeminiDocVerificationService.class);
+        rateLimiterService = mock(RateLimiterService.class);
 
-        mockMvc = MockMvcBuilders.standaloneSetup(new DocumentVerificationController(geminiService, mock(RateLimiterService.class)))
+        mockMvc = MockMvcBuilders.standaloneSetup(
+                        new DocumentVerificationController(geminiService, rateLimiterService))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter())
@@ -93,7 +102,7 @@ class DocumentVerificationControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("Unauthorized"));
 
-        verifyNoInteractions(geminiService);
+        verifyNoInteractions(geminiService, rateLimiterService);
     }
 
     @ParameterizedTest(name = "a {0} gets 403 and the document is not checked")
@@ -106,7 +115,7 @@ class DocumentVerificationControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").isNotEmpty());
 
-        verifyNoInteractions(geminiService);
+        verifyNoInteractions(geminiService, rateLimiterService);
     }
 
     @ParameterizedTest(name = "a landlord sending {0} gets 400 and the document is not checked")
@@ -149,6 +158,30 @@ class DocumentVerificationControllerTest {
         verifyRequest("{\"data\":\"" + IMAGE_BASE64 + "\"}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.verdict").value("unclear"));
+    }
+
+    @Test
+    @DisplayName("every attempt by a landlord is counted against their limit, even an unusable request")
+    void everyAttemptIsCounted() throws Exception {
+        authenticateAs(landlord);
+
+        verifyRequest("{}").andExpect(status().isBadRequest());
+
+        verify(rateLimiterService).record(LANDLORD_RATE_KEY);
+    }
+
+    @Test
+    @DisplayName("a landlord over ten attempts an hour gets 429 and nothing is sent to the checker")
+    void landlordOverTheLimitGets429() throws Exception {
+        authenticateAs(landlord);
+        when(rateLimiterService.isBlocked(LANDLORD_RATE_KEY, 10, Duration.ofHours(1))).thenReturn(true);
+
+        verifyRequest("{\"data\":\"" + IMAGE_BASE64 + "\"}")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.error").isNotEmpty());
+
+        verify(rateLimiterService, never()).record(any());
+        verifyNoInteractions(geminiService);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
