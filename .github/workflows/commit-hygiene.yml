@@ -26,6 +26,9 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
 
+      - name: Test the trailer check
+        run: bash .github/scripts/test-check-commit-trailers.sh
+
       - name: Reject AI attribution trailers
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
