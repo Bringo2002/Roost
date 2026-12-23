@@ -451,8 +451,9 @@ public class PropertyController {
         property.setId(null);
         property.setOwner(user);
         property.setLandlordId(user.getId().toString());
-        if (!MediaUrlPolicy.foreignUrls(publicMediaBase(), mediaUrls(property), List.of()).isEmpty()) {
-            return ResponseEntity.badRequest().body(Map.of("error", MEDIA_NOT_OURS));
+        ResponseEntity<?> badMedia = rejectForeignMedia(user, property, null);
+        if (badMedia != null) {
+            return badMedia;
         }
         property.setLandlordName(user.getName());
         property.setLandlordPhone(user.getPhone() != null ? user.getPhone() : property.getLandlordPhone());
@@ -821,8 +822,9 @@ public class PropertyController {
         if (user.getRole() != Role.LANDLORD || existing.getOwner() == null || !existing.getOwner().getId().equals(user.getId())) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
         }
-        if (!MediaUrlPolicy.foreignUrls(publicMediaBase(), mediaUrls(property), mediaUrls(existing)).isEmpty()) {
-            return ResponseEntity.badRequest().body(Map.of("error", MEDIA_NOT_OURS));
+        ResponseEntity<?> badMedia = rejectForeignMedia(user, property, existing);
+        if (badMedia != null) {
+            return badMedia;
         }
         return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.updateProperty(id, property)));
     }
@@ -907,20 +909,41 @@ public class PropertyController {
     }
 
     private static final String MEDIA_NOT_OURS =
-            "Photos, videos and documents must be uploaded through Roost.";
+            "Photos and videos must be uploaded through Roost.";
+
+    private static final String DOCUMENT_NOT_OURS =
+            "A document on this listing was not uploaded through Roost. Please upload it again.";
 
     /** Our public bucket's base URL, or null when uploads are not configured (local development). */
     private String publicMediaBase() {
         return r2StorageService == null ? null : r2StorageService.getPublicBaseUrl();
     }
 
-    /** Every media URL a listing refers to: photos, documents and the video. */
+    /** The public media a listing refers to: photos and the video. Documents are private and checked apart. */
     private static List<String> mediaUrls(Property p) {
         List<String> urls = new java.util.ArrayList<>();
         if (p.getImageUrls() != null) urls.addAll(p.getImageUrls());
-        if (p.getDocumentUrls() != null) urls.addAll(p.getDocumentUrls());
         if (p.getVideoUrl() != null) urls.add(p.getVideoUrl());
         return urls;
+    }
+
+    /**
+     * A 400 response if the listing refers to media that did not come through Roost,
+     * else null. Photos and the video must be in the public bucket; documents must
+     * be private document references the caller owns. What the stored listing
+     * ({@code existing}, or null for a new one) already held stays acceptable.
+     */
+    private ResponseEntity<?> rejectForeignMedia(User user, Property property, Property existing) {
+        List<String> acceptedMedia = existing == null ? List.of() : mediaUrls(existing);
+        if (!MediaUrlPolicy.foreignUrls(publicMediaBase(), mediaUrls(property), acceptedMedia).isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", MEDIA_NOT_OURS));
+        }
+        List<String> acceptedDocuments = existing == null || existing.getDocumentUrls() == null
+                ? List.of() : existing.getDocumentUrls();
+        if (!propertyService.unusableDocuments(user, property.getDocumentUrls(), acceptedDocuments).isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", DOCUMENT_NOT_OURS));
+        }
+        return null;
     }
 
     private static String sha256Hex(byte[] bytes) {

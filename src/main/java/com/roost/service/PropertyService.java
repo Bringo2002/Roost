@@ -1,5 +1,10 @@
 package com.roost.service;
 
+import java.util.HashSet;
+import java.util.Collection;
+import java.util.ArrayList;
+import com.roost.repository.VerificationDocumentRepository;
+import com.roost.model.VerificationDocument;
 import com.roost.exception.ApiException;
 import com.roost.exception.PublicationPolicyException;
 import com.roost.exception.PublicationViolation;
@@ -70,6 +75,7 @@ public class PropertyService {
     private final MoveInInspectionRepository moveInInspectionRepository;
     private final AuthorityClaimRepository authorityClaimRepository;
     private final FileDeletionQueue fileDeletionQueue;
+    private final VerificationDocumentRepository verificationDocumentRepository;
 
     /** Three distinct people flagging the same listing is enough to pull
      *  it from public view pending an admin look, rather than waiting on
@@ -91,7 +97,8 @@ public class PropertyService {
                             ComparableListingFinder comparableListingFinder,
                             MoveInInspectionRepository moveInInspectionRepository,
                             AuthorityClaimRepository authorityClaimRepository,
-                            FileDeletionQueue fileDeletionQueue) {
+                            FileDeletionQueue fileDeletionQueue,
+                            VerificationDocumentRepository verificationDocumentRepository) {
         this.propertyRepository = propertyRepository;
         this.userRepository = userRepository;
         this.communityCheckRepository = communityCheckRepository;
@@ -107,6 +114,63 @@ public class PropertyService {
         this.moveInInspectionRepository = moveInInspectionRepository;
         this.authorityClaimRepository = authorityClaimRepository;
         this.fileDeletionQueue = fileDeletionQueue;
+        this.verificationDocumentRepository = verificationDocumentRepository;
+    }
+
+    /**
+     * The entries in a listing's document list that this lister may not attach.
+     *
+     * <p>Documents are kept in private storage and a listing refers to each by a
+     * {@code private-doc:<id>} reference. An entry is usable only if it is such a
+     * reference to a document that still exists, belongs to this lister and is
+     * property evidence rather than an identity document. Anything else, such as a
+     * web address, is refused, unless the listing already held it before this
+     * edit (so an older listing can still be saved without touching its files).
+     *
+     * @param user the lister saving the listing
+     * @param documentUrls the document entries the lister sent
+     * @param alreadyAccepted the entries the stored listing already holds
+     * @return the entries that must be refused; empty when all are usable
+     */
+    public List<String> unusableDocuments(User user, Collection<String> documentUrls,
+                                          Collection<String> alreadyAccepted) {
+        List<String> refused = new ArrayList<>();
+        if (documentUrls == null) {
+            return refused;
+        }
+        Set<Long> ids = new HashSet<>();
+        for (String entry : documentUrls) {
+            if (entry == null || entry.isBlank()
+                    || (alreadyAccepted != null && alreadyAccepted.contains(entry))) {
+                continue;
+            }
+            Long id = MediaUrlPolicy.privateDocumentId(entry);
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        Set<Long> usable = new HashSet<>();
+        if (!ids.isEmpty()) {
+            for (VerificationDocument d : verificationDocumentRepository.findAllById(ids)) {
+                if (d.getDeletedAt() == null
+                        && d.getOwner() != null && d.getOwner().getId() != null
+                        && d.getOwner().getId().equals(user.getId())
+                        && d.getDocType() != null && !d.getDocType().isIdentity()) {
+                    usable.add(d.getId());
+                }
+            }
+        }
+        for (String entry : documentUrls) {
+            if (entry == null || entry.isBlank()
+                    || (alreadyAccepted != null && alreadyAccepted.contains(entry))) {
+                continue;
+            }
+            Long id = MediaUrlPolicy.privateDocumentId(entry);
+            if (id == null || !usable.contains(id)) {
+                refused.add(entry);
+            }
+        }
+        return refused;
     }
 
     /**

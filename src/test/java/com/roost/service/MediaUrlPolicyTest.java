@@ -44,4 +44,20 @@ class MediaUrlPolicyTest {
         assertTrue(MediaUrlPolicy.foreignUrls(null, candidates, List.of()).isEmpty());
         assertTrue(MediaUrlPolicy.foreignUrls("", candidates, List.of()).isEmpty());
     }
+
+    @Test
+    @DisplayName("a private document reference is private-doc: plus a positive whole number, nothing else")
+    void privateDocumentReferences() {
+        assertEquals(41L, MediaUrlPolicy.privateDocumentId("private-doc:41"));
+        assertEquals("private-doc:41", MediaUrlPolicy.privateDocumentRef(41L));
+        assertNull(MediaUrlPolicy.privateDocumentId("private-doc:0"));
+        assertNull(MediaUrlPolicy.privateDocumentId("private-doc:-3"));
+        assertNull(MediaUrlPolicy.privateDocumentId("private-doc:007"));
+        assertNull(MediaUrlPolicy.privateDocumentId("private-doc:4 1"));
+        assertNull(MediaUrlPolicy.privateDocumentId("private-doc:41/../x"));
+        assertNull(MediaUrlPolicy.privateDocumentId("private-doc:99999999999999999999"));
+        assertNull(MediaUrlPolicy.privateDocumentId(" private-doc:41"));
+        assertNull(MediaUrlPolicy.privateDocumentId("https://res.cloudinary.com/x/a.jpg"));
+        assertNull(MediaUrlPolicy.privateDocumentId(null));
+    }
 }
