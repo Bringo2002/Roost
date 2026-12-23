@@ -154,6 +154,60 @@ public class VerificationDocumentService {
     }
 
     /**
+     * Stores one document a lister uses to back a listing (a title deed, a
+     * land rates receipt, a letter of authority and so on) in private storage.
+     *
+     * <p>The file is never given a URL. The listing refers to it by the id of
+     * the record returned here, and only a reviewer can read it back. Unlike
+     * identity documents, several of the same type may be kept, and a
+     * submission never changes the lister's identity status.
+     *
+     * @param user the signed-in lister
+     * @param type which document this is; must not be an identity type
+     * @param data the file bytes, checked by {@link VerificationFilePolicy}
+     * @return the saved record
+     * @throws ApiException 400 for a bad type or file, 403 if not a lister, 429 after
+     *                      too many uploads, 503 if private storage is not available
+     */
+    @Transactional
+    public VerificationDocument submitPropertyDocument(User user, VerificationDocument.DocType type, byte[] data) {
+        if (user.getRole() != Role.LANDLORD) {
+            throw ApiException.forbidden("Only listers can submit verification documents.");
+        }
+        if (type == null || type.isIdentity()) {
+            throw ApiException.badRequest("Choose a property document type, such as a title deed.");
+        }
+        User owner = users.findById(user.getId())
+                .orElseThrow(() -> ApiException.notFound("User not found."));
+
+        String uploadKey = "property-document-upload:" + owner.getId();
+        if (rateLimiter.isBlocked(uploadKey, MAX_UPLOADS_PER_HOUR, UPLOAD_WINDOW)) {
+            throw ApiException.tooManyRequests("Too many uploads. Please wait a while before trying again.");
+        }
+        rateLimiter.record(uploadKey);
+
+        VerificationFilePolicy.Accepted accepted = VerificationFilePolicy.check(data);
+
+        String key = storage.store(data, accepted);
+        try {
+            VerificationDocument document = new VerificationDocument();
+            document.setOwner(owner);
+            document.setDocType(type);
+            document.setStorageKey(key);
+            document.setContentType(accepted.contentType());
+            document.setSizeBytes(data.length);
+            document.setSha256(sha256Hex(data));
+            VerificationDocument saved = documents.save(document);
+            auditEvents.save(VerificationAuditEvent.of(owner, VerificationAuditEvent.Action.SUBMITTED, saved, null, null));
+            return saved;
+        } catch (RuntimeException e) {
+            // The database work is rolled back, so remove the file we just stored.
+            deleteQuietly(key);
+            throw e;
+        }
+    }
+
+    /**
      * Lists the identity documents a lister has on file, newest first.
      *
      * @param userId the lister

@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -276,5 +277,117 @@ class VerificationDocumentServiceTest {
         when(users.findById(99L)).thenReturn(Optional.empty());
 
         assertRejected(HttpStatus.NOT_FOUND, () -> service.getIdentityStatus(99L));
+    }
+
+    // ── Property documents (title deed and similar), stored privately ────────
+
+    @Test
+    @DisplayName("a property document is stored privately and recorded against its owner")
+    void propertyDocumentIsStoredPrivately() {
+        VerificationDocument saved = service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG);
+
+        assertEquals("verification/11111111-1111-1111-1111-111111111111.jpg", saved.getStorageKey());
+        assertEquals(VerificationDocument.DocType.TITLE_DEED, saved.getDocType());
+        assertEquals("image/jpeg", saved.getContentType());
+        assertEquals(JPEG.length, saved.getSizeBytes());
+        assertEquals(64, saved.getSha256().length());
+        assertEquals(lister, saved.getOwner());
+        assertEquals(VerificationDocument.Status.SUBMITTED, saved.getStatus());
+    }
+
+    @Test
+    @DisplayName("submitting a property document writes one SUBMITTED audit event")
+    void propertyDocumentIsAudited() {
+        service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG);
+
+        ArgumentCaptor<VerificationAuditEvent> event = ArgumentCaptor.forClass(VerificationAuditEvent.class);
+        verify(auditEvents).save(event.capture());
+        assertEquals(VerificationAuditEvent.Action.SUBMITTED, event.getValue().getAction());
+        assertEquals(lister, event.getValue().getActor());
+    }
+
+    @Test
+    @DisplayName("a property document never changes the lister's identity status")
+    void propertyDocumentLeavesIdentityAlone() {
+        service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG);
+
+        assertEquals(IdentityStatus.NOT_SUBMITTED, lister.getIdentityStatus());
+        verify(users, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("a second property document of the same type is kept next to the first, not replaced")
+    void propertyDocumentsAreNotReplaced() {
+        VerificationDocument first = onFileAlready(VerificationDocument.DocType.TITLE_DEED,
+                VerificationDocument.Status.SUBMITTED, "verification/22222222-2222-2222-2222-222222222222.pdf");
+
+        service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG);
+
+        assertEquals(null, first.getDeletedAt());
+        verify(storage, never()).delete(anyString());
+    }
+
+    @Test
+    @DisplayName("identity types are refused here and nothing is stored")
+    void propertyEndpointRefusesIdentityTypes() {
+        assertRejected(HttpStatus.BAD_REQUEST,
+                () -> service.submitPropertyDocument(lister, VerificationDocument.DocType.PASSPORT, JPEG));
+        verify(storage, never()).store(any(byte[].class), any(VerificationFilePolicy.Accepted.class));
+    }
+
+    @Test
+    @DisplayName("a missing type is refused")
+    void propertyDocumentNeedsAType() {
+        assertRejected(HttpStatus.BAD_REQUEST, () -> service.submitPropertyDocument(lister, null, JPEG));
+    }
+
+    @Test
+    @DisplayName("only listers may submit a property document")
+    void propertyDocumentTenantsAreRefused() {
+        lister.setRole(Role.TENANT);
+
+        assertRejected(HttpStatus.FORBIDDEN,
+                () -> service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG));
+        verify(storage, never()).store(any(byte[].class), any(VerificationFilePolicy.Accepted.class));
+    }
+
+    @Test
+    @DisplayName("a file that is not an image or PDF is refused and nothing is stored")
+    void propertyDocumentBadFilesAreRefused() {
+        byte[] html = "<html></html>".getBytes(StandardCharsets.UTF_8);
+
+        assertRejected(HttpStatus.BAD_REQUEST,
+                () -> service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, html));
+        verify(storage, never()).store(any(byte[].class), any(VerificationFilePolicy.Accepted.class));
+        verify(documents, never()).save(any(VerificationDocument.class));
+    }
+
+    @Test
+    @DisplayName("too many property documents in an hour are refused with 429, counted apart from ID uploads")
+    void propertyDocumentRateLimited() {
+        when(rateLimiter.isBlocked(eq("property-document-upload:7"), anyInt(), any(Duration.class))).thenReturn(true);
+
+        assertRejected(HttpStatus.TOO_MANY_REQUESTS,
+                () -> service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG));
+        verify(storage, never()).store(any(byte[].class), any(VerificationFilePolicy.Accepted.class));
+        verify(rateLimiter, never()).record("verification-upload:7");
+    }
+
+    @Test
+    @DisplayName("every attempt counts toward the property document limit")
+    void propertyDocumentAttemptsAreRecorded() {
+        service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG);
+
+        verify(rateLimiter).record("property-document-upload:7");
+    }
+
+    @Test
+    @DisplayName("if recording fails the stored file is removed again")
+    void propertyDocumentFileIsRemovedWhenSavingFails() {
+        when(documents.save(any(VerificationDocument.class))).thenThrow(new IllegalStateException("db down"));
+
+        assertThrows(IllegalStateException.class,
+                () -> service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG));
+        verify(storage).delete("verification/11111111-1111-1111-1111-111111111111.jpg");
     }
 }
