@@ -16,7 +16,26 @@ public final class MediaUrlPolicy {
     /** Path segments an upload key is made of: letters, digits, dot, dash, underscore. */
     private static final Pattern KEY = Pattern.compile("properties/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*");
 
+    /** Prefix of the reference a listing holds for a document kept in private storage. */
+    public static final String PRIVATE_DOCUMENT_PREFIX = "private-doc:";
+
+    private static final Pattern PRIVATE_DOCUMENT = Pattern.compile("private-doc:([1-9][0-9]{0,17})");
+
     private MediaUrlPolicy() {
+    }
+
+    /** The reference a listing stores for the private document with this id. */
+    public static String privateDocumentRef(long documentId) {
+        return PRIVATE_DOCUMENT_PREFIX + documentId;
+    }
+
+    /** The document id if {@code ref} is exactly a private document reference, else null. */
+    public static Long privateDocumentId(String ref) {
+        if (ref == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = PRIVATE_DOCUMENT.matcher(ref);
+        return m.matches() ? Long.valueOf(m.group(1)) : null;
     }
 
     /** The object key if {@code url} is exactly {@code publicBase + "/" + key} for an upload key, else null. */

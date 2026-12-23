@@ -65,6 +65,38 @@ public class VerificationController {
     }
 
     /**
+     * Submits one document that backs a listing (a title deed, a land rates
+     * receipt, a letter of authority ...) as a multipart upload.
+     *
+     * <p>The file goes to private storage and is never given a URL. The
+     * response carries the document's id; the listing refers to the file by
+     * that id, and only an admin can read it back.
+     *
+     * @param docType a property document type such as {@code TITLE_DEED}; identity types are refused
+     * @param file the JPEG, PNG or PDF, up to 5 MB
+     * @param user the signed-in lister
+     * @return 201 with the saved document's details
+     */
+    @PostMapping("/property-documents")
+    public ResponseEntity<VerificationDocumentDto> uploadPropertyDocument(
+            @RequestParam(value = "docType", required = false) String docType,
+            @RequestParam(value = "file", required = false) MultipartFile file,
+            @AuthenticationPrincipal User user) {
+        VerificationDocument.DocType type = parseDocType(docType);
+        if (file == null) {
+            throw ApiException.badRequest("Choose a file to upload.");
+        }
+        byte[] data;
+        try {
+            data = file.getBytes();
+        } catch (IOException e) {
+            throw ApiException.badRequest("The file could not be read. Please try again.");
+        }
+        VerificationDocument saved = verificationDocumentService.submitPropertyDocument(user, type, data);
+        return ResponseEntity.status(HttpStatus.CREATED).body(VerificationDocumentDto.from(saved));
+    }
+
+    /**
      * Where the signed-in lister's identity verification stands.
      *
      * @param user the signed-in lister

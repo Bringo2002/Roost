@@ -17,6 +17,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -24,6 +25,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -166,5 +168,45 @@ class VerificationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("NOT_SUBMITTED"))
                 .andExpect(jsonPath("$.documents.length()").value(0));
+    }
+
+    @Test
+    @DisplayName("a property document upload returns 201 with the document's id and type, and never a URL")
+    void propertyDocumentUpload() throws Exception {
+        VerificationDocument saved = savedDocument(VerificationDocument.DocType.TITLE_DEED);
+        ReflectionTestUtils.setField(saved, "id", 41L);
+        when(service.submitPropertyDocument(any(User.class), any(VerificationDocument.DocType.class), any(byte[].class)))
+                .thenReturn(saved);
+
+        mockMvc.perform(multipart("/api/verification/property-documents")
+                        .file(file()).param("docType", "TITLE_DEED"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(41))
+                .andExpect(jsonPath("$.docType").value("TITLE_DEED"))
+                .andExpect(jsonPath("$.storageKey").doesNotExist())
+                .andExpect(jsonPath("$.url").doesNotExist());
+
+        ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(service).submitPropertyDocument(any(User.class), eq(VerificationDocument.DocType.TITLE_DEED), bytes.capture());
+        assertArrayEquals(JPEG, bytes.getValue());
+    }
+
+    @Test
+    @DisplayName("a property document upload without a file is a 400 and reaches no service")
+    void propertyDocumentNeedsAFile() throws Exception {
+        mockMvc.perform(multipart("/api/verification/property-documents").param("docType", "TITLE_DEED"))
+                .andExpect(status().isBadRequest());
+
+        verify(service, never()).submitPropertyDocument(any(User.class), any(), any(byte[].class));
+    }
+
+    @Test
+    @DisplayName("a property document upload with an unknown type is a 400 and reaches no service")
+    void propertyDocumentUnknownType() throws Exception {
+        mockMvc.perform(multipart("/api/verification/property-documents")
+                        .file(file()).param("docType", "NOT_A_TYPE"))
+                .andExpect(status().isBadRequest());
+
+        verify(service, never()).submitPropertyDocument(any(User.class), any(), any(byte[].class));
     }
 }
