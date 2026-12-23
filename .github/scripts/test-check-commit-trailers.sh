@@ -48,6 +48,12 @@ check 1 "Copilot co-author is rejected" \
   $'feat: add a thing\n\nCo-authored-by: Copilot <copilot@github.com>'
 check 1 "Gemini co-author is rejected" \
   $'feat: add a thing\n\nCo-authored-by: Gemini <gemini@example.com>'
+check 1 "Grok Build co-author is rejected" \
+  $'feat: add a thing\n\nCo-authored-by: Grok Build <cursoragent@cursor.com>'
+check 1 "Cursor agent co-author is rejected" \
+  $'feat: add a thing\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>'
+check 1 "cursor.com address on any line is rejected" \
+  $'feat: add a thing\n\nSee https://cursor.com/agents/abc'
 check 1 "Generated-By tag is rejected" \
   $'feat: add a thing\n\nGenerated-By: some tool'
 check 1 "AI-Assisted tag is rejected" \

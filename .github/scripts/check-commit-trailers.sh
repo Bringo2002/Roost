@@ -20,9 +20,9 @@ base="$1"
 head="$2"
 
 # Case-insensitive. Matched per line of each commit message.
-pattern='^co-authored-by:.*(claude|anthropic|copilot|openai|gpt|gemini)'
+pattern='^co-authored-by:.*(claude|anthropic|copilot|openai|gpt|gemini|grok|cursor)'
 pattern="${pattern}|^(claude-session|generated-by|ai-assisted):"
-pattern="${pattern}|anthropic\.com|openai\.com"
+pattern="${pattern}|anthropic\.com|openai\.com|cursor\.com"
 
 failed=0
 checked=0
