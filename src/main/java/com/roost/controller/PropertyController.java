@@ -564,7 +564,8 @@ public class PropertyController {
         // ── Dedup check: short-circuit if the same content was already uploaded ──
         String contentHash = payload.get("contentHash");
         if (contentHash != null && !contentHash.isBlank()) {
-            Optional<MediaHash> existing = mediaHashRepository.findByContentHash(contentHash);
+            Optional<MediaHash> existing = mediaHashRepository.findByContentHash(contentHash)
+                    .filter(this::isStillServable);
             if (existing.isPresent()) {
                 log.info(String.format("Dedup hit for user %s: hash=%s url=%s",
                         user.getUsername(), contentHash, existing.get().getPublicUrl()));
@@ -913,6 +914,23 @@ public class PropertyController {
 
     private static final String DOCUMENT_NOT_OURS =
             "A document on this listing was not uploaded through Roost. Please upload it again.";
+
+    /**
+     * Whether a stored dedup entry can still be handed back: its URL is in our public
+     * bucket and its file still exists. An older entry may point at a bucket we no
+     * longer use, and a listing holding such a URL is refused when it is saved. With
+     * no public bucket configured (local development) every entry stands.
+     */
+    private boolean isStillServable(MediaHash hash) {
+        String base = publicMediaBase();
+        if (base == null || base.isBlank()) {
+            return true;
+        }
+        if (!MediaUrlPolicy.isOwnMedia(hash.getPublicUrl(), base)) {
+            return false;
+        }
+        return r2StorageService.exists(MediaUrlPolicy.keyOf(hash.getPublicUrl(), base));
+    }
 
     /** Our public bucket's base URL, or null when uploads are not configured (local development). */
     private String publicMediaBase() {
