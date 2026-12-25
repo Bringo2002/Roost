@@ -25,8 +25,9 @@ import java.util.Optional;
  * others the app can show (bank, restaurant, police, bus station, petrol
  * station) are added once they are checked the same way.
  *
- * <p>It does not find roads: Nominatim cannot list roads by class, so the
- * "closest major road" comes from another source.
+ * <p>It does not find roads: Nominatim cannot list roads by class, so
+ * {@link NearbyFacilitiesEnricher} adds the "closest major road" from the roads
+ * loaded in the database.
  *
  * <p>A lookup is all or nothing: if any search fails, nothing is returned, so a
  * half-answer is never stored as the final one.

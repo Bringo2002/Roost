@@ -835,4 +835,8 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
             + "where p.status = 'PUBLISHED' and p.available = true "
             + "group by p.id")
     List<RiskFlagCount> countRiskFlagsOfPublished();
+
+    /** A listing's country (ISO 3166-1 alpha-2), without loading the listing; empty when it has none. */
+    @Query("select p.country from Property p where p.id = :id")
+    Optional<String> findCountryById(@Param("id") Long id);
 }

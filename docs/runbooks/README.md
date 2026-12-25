@@ -8,6 +8,7 @@ Short, tested procedures for problems that have already happened once.
 | [Photo upload fails with HTTP 403](photo-upload-403.md) | The app shows "R2 rejected upload (HTTP 403)" when adding photos |
 | [Login fails with "incorrect ending byte at 44"](login-invalid-base64-jwt-secret.md) | Email and Google login both fail with a base64 decoding message |
 | [Loading a country's major roads](roads-import.md) | You need to load or refresh the roads used for "distance from the main road" |
+| [Recomputing stored nearby places](recompute-nearby-places.md) | Listings show old or missing nearby places after the places logic changed |
 | [Switching to `ddl-auto=validate`](ddl-auto-validate.md) | You are about to stop Hibernate from changing the production schema, or need to roll that back |
 
 ## Writing and publishing a runbook
