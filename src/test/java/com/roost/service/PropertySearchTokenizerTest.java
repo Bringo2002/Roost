@@ -80,4 +80,40 @@ class PropertySearchTokenizerTest {
         assertThat(tokens[0]).isEqualTo("marina");
         assertThat(tokens[1]).isEqualTo("dubai");
     }
+
+    @Test
+    void opinionAndRequestWordsAreDropped() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("cheap nice spacious kilimani please");
+        assertThat(tokens[0]).isEqualTo("kilimani");
+        assertThat(tokens[1]).isNull();
+    }
+
+    @Test
+    void swahiliFillerIsDropped() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("nyumba ya kupanga kilimani");
+        assertThat(tokens[0]).isEqualTo("kilimani");
+        assertThat(tokens[1]).isNull();
+    }
+
+    @Test
+    void pluralPropertyTypesFoldToTheSingular() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("bedsitters studios kilimani");
+        assertThat(tokens[0]).isEqualTo("bedsitter");
+        assertThat(tokens[1]).isEqualTo("studio");
+        assertThat(tokens[2]).isEqualTo("kilimani");
+    }
+
+    @Test
+    void placeNamesEndingInSAreNotFolded() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("westlands parklands");
+        assertThat(tokens[0]).isEqualTo("westlands");
+        assertThat(tokens[1]).isEqualTo("parklands");
+    }
+
+    @Test
+    void pluralAndSingularCollapseToOneToken() {
+        String[] tokens = PropertyService.tokenizeSearchQuery("bedsitter bedsitters");
+        assertThat(tokens[0]).isEqualTo("bedsitter");
+        assertThat(tokens[1]).isNull();
+    }
 }
