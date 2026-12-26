@@ -869,7 +869,10 @@ public class PropertyController {
      * One-tap publish for a draft from the dashboard, without reopening
      * the full listing wizard. Still enforced server-side by
      * PropertyService.publishDraft -- the phone-verification check
-     * can't be skipped just because this is a shortcut.
+     * can't be skipped just because this is a shortcut. A draft going live
+     * is also held to the media rules of saving a listing: a photo, video or
+     * document that did not come through Roost is a 400. A listing that is
+     * already live is not rechecked, so an older one can still be confirmed.
      */
     @PatchMapping("/{id}/publish")
     public ResponseEntity<?> publishDraft(@PathVariable Long id, @AuthenticationPrincipal User user) {
@@ -879,6 +882,12 @@ public class PropertyController {
         Property existing = propertyService.getPropertyById(id);
         if (user.getRole() != Role.LANDLORD || existing.getOwner() == null || !existing.getOwner().getId().equals(user.getId())) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
+        }
+        if (!"PUBLISHED".equals(existing.getStatus())) {
+            ResponseEntity<?> badMedia = rejectForeignMedia(user, existing, null);
+            if (badMedia != null) {
+                return badMedia;
+            }
         }
         return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.publishDraft(id)));
     }
