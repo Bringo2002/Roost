@@ -558,7 +558,31 @@ public class PropertyService {
             "a", "an", "the", "and", "or", "for", "to", "of", "in", "at", "on",
             "near", "nearby", "around", "by", "with", "rent", "rental", "rentals",
             "apartment", "apartments", "house", "houses", "home", "homes",
-            "flat", "flats", "unit", "units", "place", "room", "rooms");
+            "flat", "flats", "unit", "units", "place", "room", "rooms",
+            // Opinion and request words people type that no listing text
+            // contains. With every word required, one of these used to
+            // empty the whole result list.
+            "cheap", "cheaper", "cheapest", "affordable", "budget", "nice", "good", "great",
+            "best", "beautiful", "lovely", "modern", "spacious", "available",
+            "looking", "need", "want", "find", "show", "me", "my", "please", "any", "some",
+            // Swahili filler: house, to rent, cheap, for, of.
+            "nyumba", "kupanga", "nafuu", "kwa", "ya");
+
+    /** Plural property-type nouns folded to the singular that listing text
+     *  and house types use. A blanket "strip the s" is deliberately not done:
+     *  place names such as Westlands and Parklands end in s, and the
+     *  area-escape rule compares whole words. */
+    private static final Map<String, String> SEARCH_PLURAL_FOLDS = Map.ofEntries(
+            Map.entry("bedsitters", "bedsitter"),
+            Map.entry("studios", "studio"),
+            Map.entry("bungalows", "bungalow"),
+            Map.entry("maisonettes", "maisonette"),
+            Map.entry("townhouses", "townhouse"),
+            Map.entry("villas", "villa"),
+            Map.entry("penthouses", "penthouse"),
+            Map.entry("cottages", "cottage"),
+            Map.entry("gardens", "garden"),
+            Map.entry("balconies", "balcony"));
 
     /**
      * Splits a raw free-text search string into up to
@@ -582,7 +606,7 @@ public class PropertyService {
         LinkedHashSet<String> seen = new LinkedHashSet<>();
         for (String word : SEARCH_TOKEN_SPLIT.split(normalized)) {
             if (word.length() < 2 || SEARCH_STOP_WORDS.contains(word)) continue;
-            seen.add(word);
+            seen.add(SEARCH_PLURAL_FOLDS.getOrDefault(word, word));
             if (seen.size() >= MAX_SEARCH_TOKENS) break;
         }
         int i = 0;
@@ -616,8 +640,10 @@ public class PropertyService {
      * is not trapped by the device location.
      *
      * <p>A close typo is tried only when this first page came back empty
-     * and a token is at least six characters. The exact query stays a
-     * substring match so it can use the trigram indexes.
+     * and a token is at least six characters. If that finds nothing and the
+     * query has two or more words, one word is dropped at a time (last typed
+     * first) and the first attempt with results is returned. The exact query
+     * stays a substring match so it can use the trigram indexes.
      */
     public List<Property> filter(String houseType, Double minPrice, Double maxPrice, Integer bedrooms,
                                  Boolean furnished, Boolean parking, Boolean wifi, Boolean water,
@@ -729,14 +755,39 @@ public class PropertyService {
                                               Boolean furnished, Boolean parking, Boolean wifi, Boolean water,
                                               Boolean security, Boolean verified,
                                               Double minLat, Double maxLat, Double minLng, Double maxLng) {
-        if (pageable.getPageNumber() != 0 || !exact.isEmpty() || !hasTypoCandidate(tokens)) {
+        if (pageable.getPageNumber() != 0 || !exact.isEmpty()) {
             return exact;
         }
-        return propertyRepository.filterPropertiesFuzzy(houseType, minPrice, maxPrice, bedrooms,
-                furnished, parking, wifi, water, security, verified,
-                tokens[0], tokens[1], tokens[2], tokens[3], tokens[4], tokens[5],
-                minLat, maxLat, minLng, maxLng,
-                org.springframework.data.domain.PageRequest.of(0, pageable.getPageSize()));
+        var firstPage = org.springframework.data.domain.PageRequest.of(0, pageable.getPageSize());
+        if (hasTypoCandidate(tokens)) {
+            List<Property> typo = propertyRepository.filterPropertiesFuzzy(houseType, minPrice, maxPrice, bedrooms,
+                    furnished, parking, wifi, water, security, verified,
+                    tokens[0], tokens[1], tokens[2], tokens[3], tokens[4], tokens[5],
+                    minLat, maxLat, minLng, maxLng, firstPage);
+            if (!typo.isEmpty()) return typo;
+        }
+        // Last resort for an empty first page: every word was required, so
+        // one word nothing contains ("gorgeous") hid listings that match the
+        // rest. Drop one word at a time, last typed first, and return the
+        // first attempt that finds something. At most six extra queries, and
+        // only on an empty first page.
+        int words = 0;
+        for (String token : tokens) if (token != null) words++;
+        if (words < 2) return exact;
+        for (int drop = tokens.length - 1; drop >= 0; drop--) {
+            if (tokens[drop] == null) continue;
+            String[] rest = new String[tokens.length];
+            int n = 0;
+            for (int i = 0; i < tokens.length; i++) {
+                if (i != drop && tokens[i] != null) rest[n++] = tokens[i];
+            }
+            List<Property> relaxed = propertyRepository.filterPropertiesFuzzy(houseType, minPrice, maxPrice,
+                    bedrooms, furnished, parking, wifi, water, security, verified,
+                    rest[0], rest[1], rest[2], rest[3], rest[4], rest[5],
+                    minLat, maxLat, minLng, maxLng, firstPage);
+            if (!relaxed.isEmpty()) return relaxed;
+        }
+        return exact;
     }
 
     /** A token shorter than this is not a typo candidate. Five-letter words
