@@ -14,6 +14,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -83,6 +84,20 @@ class UserNotificationRepositoryTest {
         assertEquals(1, notifications.markReadByGroupKey(owner, "chat:9"));
         assertEquals(1, notifications.countByUserIdAndReadFalse(owner));
         assertEquals(1, notifications.countByUserIdAndReadFalse(other));
+    }
+
+    @Test
+    void deleteByApplicationIdInKeepsOtherEntries() {
+        Long landlord = persistUser("landlord");
+        UserNotification about = save(landlord);
+        about.setApplicationId(7L);
+        notifications.saveAndFlush(about);
+        Long unrelated = save(landlord).getId();
+
+        notifications.deleteByApplicationIdIn(List.of(7L));
+
+        assertTrue(notifications.findByIdAndUserId(about.getId(), landlord).isEmpty());
+        assertTrue(notifications.findByIdAndUserId(unrelated, landlord).isPresent());
     }
 
     private void saveGrouped(Long userId, String groupKey) {

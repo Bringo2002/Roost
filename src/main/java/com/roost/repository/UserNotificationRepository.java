@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /** Stored notifications. Reads are always scoped to their owner. */
@@ -36,6 +37,8 @@ public interface UserNotificationRepository extends JpaRepository<UserNotificati
     void deleteByUserId(Long userId);
 
     void deleteByGroupKey(String groupKey);
+
+    void deleteByApplicationIdIn(List<Long> applicationIds);
 
     void deleteByCreatedAtBefore(Instant cutoff);
 }

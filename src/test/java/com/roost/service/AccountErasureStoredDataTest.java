@@ -1,5 +1,6 @@
 package com.roost.service;
 
+import com.roost.model.Application;
 import com.roost.model.Message;
 import com.roost.model.MoveInInspection;
 import com.roost.model.Property;
@@ -134,6 +135,18 @@ class AccountErasureStoredDataTest {
         verify(fileDeletionQueue, times(2)).queuePublicKey(any());
         verify(messageRepository).deleteAll(messages);
         verify(chatVisibilityRepository).deleteAllInvolving(user);
+    }
+
+    @Test
+    @DisplayName("landlords' notifications about the account's applications are removed")
+    void notificationsAboutTheirApplicationsAreDeleted() {
+        Application application = new Application();
+        application.setId(7L);
+        when(applicationRepository.findByApplicantOrderByCreatedAtDesc(user)).thenReturn(List.of(application));
+
+        service.executeIrreversibleDeletion(user);
+
+        verify(userNotificationRepository).deleteByApplicationIdIn(List.of(7L));
     }
 
     @Test

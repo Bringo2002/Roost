@@ -2,6 +2,7 @@ package com.roost.service;
 
 import com.roost.dto.AccountDeletionStatusDto;
 import com.roost.exception.ApiException;
+import com.roost.model.Application;
 import com.roost.model.Message;
 import com.roost.model.MoveInInspection;
 import com.roost.model.Property;
@@ -398,7 +399,10 @@ public class AccountDeletionService {
      * otherwise stay attached to a listing nobody can reach any more.
      */
     private void deleteApplications(User user, List<Property> owned) {
-        applicationRepository.deleteAll(applicationRepository.findByApplicantOrderByCreatedAtDesc(user));
+        List<Application> submitted = applicationRepository.findByApplicantOrderByCreatedAtDesc(user);
+        applicationRepository.deleteAll(submitted);
+        // The landlord's notification about each one names the applicant.
+        userNotificationRepository.deleteByApplicationIdIn(submitted.stream().map(Application::getId).toList());
         owned.forEach(applicationRepository::deleteByProperty);
     }
 
