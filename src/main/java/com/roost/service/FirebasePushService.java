@@ -54,9 +54,12 @@ public class FirebasePushService {
     private final boolean configured;
     private final UserRepository userRepository;
     private final FcmSender fcmSender;
+    private final NotificationInboxService inbox;
 
     @Autowired
-    public FirebasePushService(UserRepository userRepository, FcmSender fcmSender) {
+    public FirebasePushService(UserRepository userRepository, FcmSender fcmSender,
+                               NotificationInboxService inbox) {
+        this.inbox = inbox;
         this.userRepository = userRepository;
         this.fcmSender = fcmSender;
         this.configured = !FirebaseApp.getApps().isEmpty();
@@ -69,7 +72,9 @@ public class FirebasePushService {
      * Package-private constructor for unit tests that need to control the
      * configured flag without a live FirebaseApp.
      */
-    FirebasePushService(UserRepository userRepository, FcmSender fcmSender, boolean configured) {
+    FirebasePushService(UserRepository userRepository, FcmSender fcmSender,
+                        NotificationInboxService inbox, boolean configured) {
+        this.inbox = inbox;
         this.userRepository = userRepository;
         this.fcmSender = fcmSender;
         this.configured = configured;
@@ -86,15 +91,17 @@ public class FirebasePushService {
     }
 
     /**
-     * Sends a push notification to [recipient]'s registered device, if
-     * any. Fire-and-forget: uses sendAsync() rather than send() so the
+     * Stores the notification in [recipient]'s list, then pushes it to their
+     * registered device, if any. Fire-and-forget: uses sendAsync() rather than send() so the
      * caller (e.g. the chat message HTTP handler) never blocks on a
      * round trip to FCM's servers. Never throws -- a delivery failure
      * (stale token, network issue, unconfigured service) is logged and
      * swallowed so it can never break the calling code path.
      */
     public void sendToUser(User recipient, String title, String body, Map<String, String> data) {
-        if (!configured || recipient == null) return;
+        if (recipient == null) return;
+        record(recipient, title, body, data);
+        if (!configured) return;
         String token = recipient.getDeviceToken();
         if (token == null || token.isBlank()) return;
 
@@ -121,6 +128,15 @@ public class FirebasePushService {
                     evictStaleToken(recipient, t);
                 }
         );
+    }
+
+    private void record(User recipient, String title, String body, Map<String, String> data) {
+        try {
+            inbox.record(recipient, title, body, data);
+        } catch (Exception e) {
+            log.warn("notification.record.failed userId={} type={} error={}", recipient.getId(),
+                    data.getOrDefault("type", "unknown"), e.getClass().getSimpleName());
+        }
     }
 
     /**

@@ -33,6 +33,7 @@ class FirebasePushServiceTest {
 
     @Mock private UserRepository userRepository;
     @Mock private FcmSender fcmSender;
+    @Mock private NotificationInboxService inbox;
 
     private FirebasePushService service;
     private User recipient;
@@ -40,7 +41,7 @@ class FirebasePushServiceTest {
     @BeforeEach
     void setUp() {
         // configured=true so sends are attempted by default
-        service = new FirebasePushService(userRepository, fcmSender, true);
+        service = new FirebasePushService(userRepository, fcmSender, inbox, true);
 
         recipient = new User();
         recipient.setId(1L);
@@ -50,12 +51,23 @@ class FirebasePushServiceTest {
         recipient.setDeviceToken("valid-fcm-token");
     }
 
+    @Test
+    @DisplayName("a recipient with no device token still gets the notification stored")
+    void storedWithoutToken() {
+        recipient.setDeviceToken(null);
+
+        service.sendToUser(recipient, "Title", "Body", Map.of("type", "chat"));
+
+        verify(inbox).record(recipient, "Title", "Body", Map.of("type", "chat"));
+        verifyNoInteractions(fcmSender);
+    }
+
     // ── No-op guards ────────────────────────────────────────────────
 
     @Test
     @DisplayName("unconfigured service is a complete no-op")
     void unconfiguredIsNoOp() {
-        FirebasePushService unconfigured = new FirebasePushService(userRepository, fcmSender, false);
+        FirebasePushService unconfigured = new FirebasePushService(userRepository, fcmSender, inbox, false);
 
         unconfigured.sendToUser(recipient, "Title", "Body", Map.of("type", "chat"));
 
