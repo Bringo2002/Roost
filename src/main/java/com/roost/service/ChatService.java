@@ -72,6 +72,7 @@ public class ChatService {
     private final UserBlockRepository userBlockRepository;
     private final R2StorageService r2StorageService;
     private final FirebasePushService firebasePushService;
+    private final NotificationInboxService notificationInbox;
 
     /** In-memory, best-effort presence signal -- deliberately not persisted. */
     private final ConcurrentHashMap<String, LocalDateTime> typingTimestamps = new ConcurrentHashMap<>();
@@ -82,7 +83,8 @@ public class ChatService {
                         ChatVisibilityRepository chatVisibilityRepository,
                         UserBlockRepository userBlockRepository,
                         R2StorageService r2StorageService,
-                        FirebasePushService firebasePushService) {
+                        FirebasePushService firebasePushService,
+                        NotificationInboxService notificationInbox) {
         this.messageRepository = messageRepository;
         this.userRepository = userRepository;
         this.reactionRepository = reactionRepository;
@@ -90,6 +92,7 @@ public class ChatService {
         this.userBlockRepository = userBlockRepository;
         this.r2StorageService = r2StorageService;
         this.firebasePushService = firebasePushService;
+        this.notificationInbox = notificationInbox;
     }
 
     /**
@@ -440,6 +443,8 @@ public class ChatService {
     public int markAsRead(User user, Long senderId) {
         User sender = userRepository.findById(senderId)
                 .orElseThrow(() -> ApiException.badRequest("User not found"));
+        // Otherwise the notification list still counts messages already seen.
+        notificationInbox.markChatRead(user.getId(), senderId);
         return messageRepository.markAllAsRead(sender, user);
     }
 

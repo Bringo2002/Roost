@@ -27,6 +27,12 @@ public interface UserNotificationRepository extends JpaRepository<UserNotificati
     @Query("UPDATE UserNotification n SET n.read = true WHERE n.userId = :userId AND n.read = false")
     int markAllRead(@Param("userId") Long userId);
 
+    /** Marks one user's entry under a group key as read. */
+    @Modifying
+    @Query("UPDATE UserNotification n SET n.read = true "
+            + "WHERE n.userId = :userId AND n.groupKey = :groupKey AND n.read = false")
+    int markReadByGroupKey(@Param("userId") Long userId, @Param("groupKey") String groupKey);
+
     void deleteByUserId(Long userId);
 
     void deleteByGroupKey(String groupKey);
