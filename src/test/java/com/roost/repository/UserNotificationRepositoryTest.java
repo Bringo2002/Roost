@@ -71,4 +71,23 @@ class UserNotificationRepositoryTest {
         assertEquals(2, notifications.markAllRead(owner));
         assertEquals(1, notifications.countByUserIdAndReadFalse(other));
     }
+
+    @Test
+    void markReadByGroupKeyTouchesOnlyThatUsersGroup() {
+        Long owner = persistUser("chatter");
+        Long other = persistUser("neighbour");
+        saveGrouped(owner, "chat:9");
+        saveGrouped(owner, "chat:8");
+        saveGrouped(other, "chat:9");
+
+        assertEquals(1, notifications.markReadByGroupKey(owner, "chat:9"));
+        assertEquals(1, notifications.countByUserIdAndReadFalse(owner));
+        assertEquals(1, notifications.countByUserIdAndReadFalse(other));
+    }
+
+    private void saveGrouped(Long userId, String groupKey) {
+        UserNotification entry = save(userId);
+        entry.setGroupKey(groupKey);
+        notifications.saveAndFlush(entry);
+    }
 }

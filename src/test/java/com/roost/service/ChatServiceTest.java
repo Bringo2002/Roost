@@ -56,6 +56,7 @@ class ChatServiceTest {
     @Mock private UserBlockRepository userBlockRepository;
     @Mock private R2StorageService r2StorageService;
     @Mock private FirebasePushService firebasePushService;
+    @Mock private NotificationInboxService notificationInbox;
 
     @InjectMocks
     private ChatService chatService;
@@ -472,6 +473,16 @@ class ChatServiceTest {
 
             assertEquals(3, count);
             verify(messageRepository).markAllAsRead(bob, alice);
+        }
+
+        @Test
+        @DisplayName("also marks the sender's notification entry as read")
+        void marksTheNotificationRead() {
+            when(userRepository.findById(2L)).thenReturn(Optional.of(bob));
+
+            chatService.markAsRead(alice, 2L);
+
+            verify(notificationInbox).markChatRead(1L, 2L);
         }
 
         @Test

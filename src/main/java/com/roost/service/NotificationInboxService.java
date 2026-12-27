@@ -87,6 +87,12 @@ public class NotificationInboxService {
         notifications.markAllRead(userId);
     }
 
+    /** Marks the entry for one sender's messages as read. */
+    @Transactional
+    public void markChatRead(Long userId, Long senderId) {
+        notifications.markReadByGroupKey(userId, UserNotification.chatGroupKey(senderId));
+    }
+
     /** Deletes one of the user's notifications. */
     @Transactional
     public void delete(Long userId, Long notificationId) {
