@@ -90,7 +90,8 @@ class AvailabilityScheduledTaskTest {
 
         task.checkExpiredListings();
 
-        // Property should be marked unavailable
+        // Property should be marked unavailable, and still confirmable
+        org.junit.jupiter.api.Assertions.assertNotNull(expired.getRemindedAt());
         verify(propertyRepository).saveAll(List.of(expired));
     }
 
