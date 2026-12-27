@@ -75,8 +75,9 @@ public class AvailabilityScheduledTask {
 
         for (Property p : expired) {
             try {
+                // remindedAt stays set: it marks a listing we paused, which
+                // the owner may still confirm, apart from one they took down.
                 p.setAvailable(false);
-                p.setRemindedAt(null);
                 if (p.getOwner() != null) {
                     String name = (p.getTitle() != null && !p.getTitle().isBlank())
                             ? p.getTitle() : "Your listing";

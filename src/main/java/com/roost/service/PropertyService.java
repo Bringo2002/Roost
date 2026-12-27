@@ -813,6 +813,11 @@ public class PropertyService {
 
     public Property confirmAvailability(Long id) {
         Property property = getPropertyById(id);
+        // An old reminder must not relist a property taken down since.
+        if (!property.isAvailable() && property.getRemindedAt() == null) {
+            throw ApiException.conflict("This reminder is out of date. "
+                    + "To list the property again, use your dashboard.");
+        }
         property.setAvailable(true);
         property.setLastConfirmedAt(LocalDateTime.now());
         property.setRemindedAt(null);

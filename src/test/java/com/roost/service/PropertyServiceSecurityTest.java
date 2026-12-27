@@ -970,4 +970,33 @@ class PropertyServiceSecurityTest {
 
         assertEquals("key-1", propertyService.updateProperty(10L, updated).getClientRequestId());
     }
+
+    @Test
+    @DisplayName("an old reminder cannot relist a property taken down since")
+    void confirmRefusesAListingTakenDown() {
+        Property rented = new Property();
+        rented.setId(70L);
+        rented.setAvailable(false);
+        when(propertyRepository.findById(70L)).thenReturn(Optional.of(rented));
+
+        assertThrows(ApiException.class, () -> propertyService.confirmAvailability(70L));
+
+        verify(propertyRepository, never()).save(any(Property.class));
+    }
+
+    @Test
+    @DisplayName("a listing paused for no answer can still be confirmed")
+    void confirmRevivesAPausedListing() {
+        Property paused = new Property();
+        paused.setId(71L);
+        paused.setAvailable(false);
+        paused.setRemindedAt(java.time.LocalDateTime.now().minusDays(2));
+        when(propertyRepository.findById(71L)).thenReturn(Optional.of(paused));
+        when(propertyRepository.save(paused)).thenReturn(paused);
+
+        propertyService.confirmAvailability(71L);
+
+        assertTrue(paused.isAvailable());
+        assertNull(paused.getRemindedAt());
+    }
 }
