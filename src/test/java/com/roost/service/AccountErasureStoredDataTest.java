@@ -51,6 +51,7 @@ class AccountErasureStoredDataTest {
     @Mock private ChatVisibilityRepository chatVisibilityRepository;
     @Mock private MoveInInspectionRepository moveInInspectionRepository;
     @Mock private FileDeletionQueue fileDeletionQueue;
+    @Mock private com.roost.repository.UserNotificationRepository userNotificationRepository;
 
     @InjectMocks
     private AccountDeletionService service;
