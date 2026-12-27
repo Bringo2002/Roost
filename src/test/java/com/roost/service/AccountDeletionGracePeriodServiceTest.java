@@ -57,6 +57,7 @@ class AccountDeletionGracePeriodServiceTest {
     @Mock private ChatVisibilityRepository chatVisibilityRepository;
     @Mock private MoveInInspectionRepository moveInInspectionRepository;
     @Mock private FileDeletionQueue fileDeletionQueue;
+    @Mock private com.roost.repository.UserNotificationRepository userNotificationRepository;
 
     @InjectMocks
     private AccountDeletionService service;
@@ -340,6 +341,7 @@ class AccountDeletionGracePeriodServiceTest {
             assertFalse(expiredUser.isEnabled());
             assertEquals(AccountDeletionService.DELETED_NAME, expiredUser.getName());
             verify(userRepository).save(expiredUser);
+            verify(userNotificationRepository).deleteByUserId(expiredUser.getId());
         }
 
         @Test

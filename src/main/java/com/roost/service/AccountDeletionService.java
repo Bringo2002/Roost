@@ -11,6 +11,8 @@ import com.roost.repository.ApplicationRepository;
 import com.roost.repository.ChatVisibilityRepository;
 import com.roost.repository.MessageRepository;
 import com.roost.repository.MoveInInspectionRepository;
+import com.roost.model.UserNotification;
+import com.roost.repository.UserNotificationRepository;
 import com.roost.repository.PropertyRepository;
 import com.roost.repository.UserRepository;
 import com.roost.repository.VerificationDocumentRepository;
@@ -76,6 +78,8 @@ public class AccountDeletionService {
     private final MoveInInspectionRepository moveInInspectionRepository;
     private final FileDeletionQueue fileDeletionQueue;
 
+    private final UserNotificationRepository userNotificationRepository;
+
     public AccountDeletionService(UserRepository userRepository,
                                   PropertyRepository propertyRepository,
                                   ApplicationRepository applicationRepository,
@@ -84,7 +88,9 @@ public class AccountDeletionService {
                                   MessageRepository messageRepository,
                                   ChatVisibilityRepository chatVisibilityRepository,
                                   MoveInInspectionRepository moveInInspectionRepository,
-                                  FileDeletionQueue fileDeletionQueue) {
+                                  FileDeletionQueue fileDeletionQueue,
+                                  UserNotificationRepository userNotificationRepository) {
+        this.userNotificationRepository = userNotificationRepository;
         this.userRepository = userRepository;
         this.propertyRepository = propertyRepository;
         this.applicationRepository = applicationRepository;
@@ -362,6 +368,9 @@ public class AccountDeletionService {
         }
         messageRepository.deleteAll(messages);
         chatVisibilityRepository.deleteAllInvolving(user);
+        // Their own list, and other people's chat entries that carry their name.
+        userNotificationRepository.deleteByUserId(user.getId());
+        userNotificationRepository.deleteByGroupKey(UserNotification.chatGroupKey(user.getId()));
     }
 
     /**
