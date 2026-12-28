@@ -31,6 +31,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -101,6 +102,8 @@ public class PropertyController {
             // before the For You tab was removed still send. It is served as the plain
             // feed, so those installs keep working. Drop it once no installed version sends it.
             @RequestParam(required = false) String sort,
+            // Optional two-letter code. Limits the feed to that country.
+            @RequestParam(required = false) String country,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         if (sort != null && !sort.isBlank() && !"for_you".equalsIgnoreCase(sort.trim())) {
@@ -109,7 +112,15 @@ public class PropertyController {
         // Always paginated: a bare request gets the first page of
         // DEFAULT_PAGE_SIZE, and size is capped at MAX_PAGE_SIZE.
         Pageable pageable = boundedPageable(page, size);
-        return PropertyResponseDto.from(propertyService.getAllProperties(lat, lng, pageable));
+        if (country == null || country.isBlank()) {
+            return PropertyResponseDto.from(propertyService.getAllProperties(lat, lng, pageable));
+        }
+        String code = country.trim();
+        if (!code.matches("[A-Za-z]{2}")) {
+            throw ApiException.badRequest("Unknown country '" + country + "'. Expected a two-letter code.");
+        }
+        return PropertyResponseDto.from(propertyService.getAllPropertiesInCountry(
+                code.toUpperCase(Locale.ROOT), lat, lng, pageable));
     }
 
     @GetMapping("/nearby")

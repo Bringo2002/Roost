@@ -228,6 +228,21 @@ public class PropertyService {
     }
 
     /**
+     * One page of the public feed limited to one country: nearest first with a
+     * position, otherwise newest first. Another country's listings never
+     * appear, however close they are.
+     *
+     * @param country two-letter upper-case country code
+     */
+    public List<Property> getAllPropertiesInCountry(String country, Double lat, Double lng, Pageable pageable) {
+        if (lat == null || lng == null) {
+            return populateRatings(propertyRepository.findPublishedInCountryPaged(country, pageable));
+        }
+        return populateRatings(propertyRepository.findPublishedInCountryPagedSortedByDistance(
+                country, lat, lng, pageable));
+    }
+
+    /**
      * Backs the public host-profile page: a given owner's PUBLISHED
      * listings only, paginated. Deliberately separate from
      * getPropertiesByOwner (the landlord's own dashboard), which returns
