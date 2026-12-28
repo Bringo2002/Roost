@@ -177,10 +177,11 @@ class VerificationRepositoriesTest {
     }
 
     @Test
-    @DisplayName("property evidence needs a claim")
-    void evidenceWithoutClaimIsRefused() {
-        assertThrows(PersistenceException.class,
-                () -> em.persistAndFlush(document(VerificationDocument.DocType.TITLE_DEED, null)));
+    @DisplayName("property evidence may be saved without a claim")
+    void evidenceWithoutClaimIsAccepted() {
+        VerificationDocument saved = em.persistAndFlush(document(VerificationDocument.DocType.TITLE_DEED, null));
+
+        assertEquals(VerificationDocument.Status.SUBMITTED, saved.getStatus());
     }
 
     @Test
