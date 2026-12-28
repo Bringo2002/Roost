@@ -906,11 +906,12 @@ public class PropertyController {
     /**
      * Public (no auth) -- the endorsement token is a shareable link the
      * caretaker/agent sends to the property owner so they can review
-     * and endorse the listing without needing a Roost account.
+     * and endorse the listing without needing a Roost account. Links get
+     * forwarded, so they show no documents or verifier contact.
      */
     @GetMapping("/endorse/{token}")
     public ResponseEntity<?> getEndorsementListing(@PathVariable String token) {
-        return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.getByEndorsementToken(token)));
+        return ResponseEntity.ok(PropertyResponseDto.forEndorsementLink(propertyService.getByEndorsementToken(token)));
     }
 
     /**
@@ -925,7 +926,7 @@ public class PropertyController {
         if (verifierName == null || verifierName.isBlank() || verifierPhone == null || verifierPhone.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", "verifierName and verifierPhone are required"));
         }
-        return ResponseEntity.ok(PropertyResponseDto.forOwner(
+        return ResponseEntity.ok(PropertyResponseDto.forEndorsementLink(
                 propertyService.endorseListing(token, verifierName, verifierPhone)));
     }
 
