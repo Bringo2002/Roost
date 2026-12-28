@@ -963,6 +963,12 @@ public class PropertyService {
         existing.setPrice(updated.getPrice());
         existing.setBedrooms(updated.getBedrooms());
         existing.setType(updated.getType());
+        // Only a listing that was off the market and stays off keeps its
+        // reminder, which is what still lets its owner confirm it. Any other
+        // edit answers or voids it.
+        if (existing.isAvailable() || updated.isAvailable()) {
+            existing.setRemindedAt(null);
+        }
         existing.setAvailable(updated.isAvailable());
         existing.setLandlordPhone(updated.getLandlordPhone());
         existing.setLandlordName(updated.getLandlordName());

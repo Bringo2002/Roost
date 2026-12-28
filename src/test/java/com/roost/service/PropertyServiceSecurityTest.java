@@ -1052,4 +1052,27 @@ class PropertyServiceSecurityTest {
         assertTrue(paused.isAvailable());
         assertNull(paused.getRemindedAt());
     }
+
+    private Property editPausedListing(boolean available) {
+        existingProperty.setAvailable(false);
+        existingProperty.setRemindedAt(java.time.LocalDateTime.now().minusDays(2));
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(propertyRepository.save(any(Property.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        Property updated = validListing();
+        updated.setAvailable(available);
+        return propertyService.updateProperty(10L, updated);
+    }
+
+    @Test
+    @DisplayName("an edit that relists a paused listing clears its old reminder")
+    void updateProperty_relistingClearsReminder() {
+        assertNull(editPausedListing(true).getRemindedAt());
+    }
+
+    @Test
+    @DisplayName("an edit that leaves a paused listing off keeps it confirmable")
+    void updateProperty_stillPausedKeepsReminder() {
+        assertTrue(editPausedListing(false).getRemindedAt() != null);
+    }
 }
