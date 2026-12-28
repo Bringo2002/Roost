@@ -75,10 +75,10 @@ systemctl daemon-reload
 systemctl restart roost
 
 # ------------------------------------------------------------------------------
-# 5. Wait for Startup and Health Check (up to 30 seconds)
+# 5. Wait for Startup and Health Check (up to 60 seconds)
 # ------------------------------------------------------------------------------
-echo "--> Waiting for application to start on port 8080 (max 30 seconds)..."
-MAX_WAIT_SECONDS=30
+MAX_WAIT_SECONDS=60
+echo "--> Waiting for application to start on port 8080 (max ${MAX_WAIT_SECONDS} seconds)..."
 START_TIME=$(date +%s)
 APP_READY=0
 
