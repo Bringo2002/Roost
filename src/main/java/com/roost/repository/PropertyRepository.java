@@ -207,6 +207,29 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     List<Property> findByStatusPublishedPaged(Pageable pageable);
 
     /**
+     * One page of one country's PUBLISHED feed, newest first. A listing with
+     * no country is Kenyan, the entity's own default.
+     */
+    @Query("SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE p.status = 'PUBLISHED' " +
+           "AND COALESCE(p.country, 'KE') = :country ORDER BY p.id DESC")
+    List<Property> findPublishedInCountryPaged(@Param("country") String country, Pageable pageable);
+
+    /**
+     * One page of one country's PUBLISHED feed, nearest first. The country is
+     * the only boundary, so there is no distance box. A listing with no
+     * coordinates is sorted last, and {@code id} breaks distance ties.
+     */
+    @Query("SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE p.status = 'PUBLISHED' " +
+           "AND COALESCE(p.country, 'KE') = :country " +
+           "ORDER BY (CASE WHEN p.latitude IS NULL OR p.longitude IS NULL THEN 999999 ELSE " +
+           GeoSql.DISTANCE_KM + " END) ASC, p.id ASC")
+    List<Property> findPublishedInCountryPagedSortedByDistance(
+            @Param("country") String country,
+            @Param("lat") double lat,
+            @Param("lng") double lng,
+            Pageable pageable);
+
+    /**
      * One page of the public feed around a position. Pinned listings
      * outside the box are left out, so a browse in one city does not
      * continue into listings pinned in another. A listing with no

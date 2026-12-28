@@ -1162,4 +1162,40 @@ class PropertyRepositoryTest {
         List<Object> rows = em.getEntityManager().createNativeQuery(sql).getResultList();
         return rows.stream().map(Object::toString).reduce("", (a, b) -> a.isEmpty() ? b : a + "\n" + b);
     }
+
+    // ── Country-limited feed ───────────────────────────────────────────
+
+    private void listingAt(String title, String country, Double lat, Double lng, String status) {
+        Property p = listing(owner, title, status, true, false);
+        p.setCountry(country);
+        p.setLatitude(lat);
+        p.setLongitude(lng);
+    }
+
+    @Test
+    @DisplayName("country feed holds only that country's published listings, newest first")
+    void countryFeedExcludesOtherCountriesAndDrafts() {
+        listingAt("ke-old", "KE", null, null, "PUBLISHED");
+        listingAt("tz", "TZ", null, null, "PUBLISHED");
+        listingAt("ke-draft", "KE", null, null, "DRAFT");
+        listingAt("unset", null, null, null, "PUBLISHED");
+        flushAndClear();
+
+        assertEquals(List.of("unset", "ke-old"),
+                titles(propertyRepository.findPublishedInCountryPaged("KE", PageRequest.of(0, 20))));
+    }
+
+    @Test
+    @DisplayName("located country feed is nearest first, keeps far listings and puts unpinned ones last")
+    void countryFeedSortsByDistanceWithinTheCountry() {
+        listingAt("unpinned", "KE", null, null, "PUBLISHED");
+        listingAt("mombasa", "KE", -4.04, 39.67, "PUBLISHED");
+        listingAt("nairobi", "KE", -1.29, 36.82, "PUBLISHED");
+        listingAt("arusha", "TZ", -3.37, 36.68, "PUBLISHED");
+        flushAndClear();
+
+        assertEquals(List.of("nairobi", "mombasa", "unpinned"),
+                titles(propertyRepository.findPublishedInCountryPagedSortedByDistance(
+                        "KE", -1.28, 36.81, PageRequest.of(0, 20))));
+    }
 }
