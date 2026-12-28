@@ -2,6 +2,7 @@ package com.roost.repository;
 
 import com.roost.testsupport.MigratedDatabases;
 import com.roost.testsupport.SharedPostgres;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -12,12 +13,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Checks the rule the database enforces on which verification documents may
  * belong to an authority claim: an identity document never does, and a
- * property document may, as the schema was first set up.
+ * property document may or may not (V23). A listing refers to its ownership
+ * documents directly, so they are saved with no claim.
  */
 class VerificationDocumentScopeMigrationTest {
 
@@ -89,6 +92,38 @@ class VerificationDocumentScopeMigrationTest {
             long claim = insertClaim(connection, lister);
 
             insertDocument(connection, lister, claim, "TITLE_DEED", "verification/property-claim.pdf");
+        }
+    }
+
+    @Test
+    @DisplayName("a property document with no claim is accepted")
+    void propertyDocumentWithoutClaimIsAccepted() throws Exception {
+        try (Connection connection = connect(MigratedDatabases.create("vds_property_no_claim"))) {
+            long lister = insertLister(connection);
+
+            insertDocument(connection, lister, null, "TITLE_DEED", "verification/property-no-claim.pdf");
+        }
+    }
+
+    @Test
+    @DisplayName("running V23 over documents already on file keeps them and lets a property document through")
+    void migrationKeepsDocumentsAlreadyOnFile() throws Exception {
+        String url = MigratedDatabases.create("vds_from_v22", "22");
+        try (Connection connection = connect(url)) {
+            long lister = insertLister(connection);
+            long claim = insertClaim(connection, lister);
+            insertDocument(connection, lister, null, "NATIONAL_ID_FRONT", "verification/old-identity.pdf");
+            insertDocument(connection, lister, claim, "TITLE_DEED", "verification/old-property.pdf");
+
+            Flyway.configure()
+                    .dataSource(url, postgres.getUsername(), postgres.getPassword())
+                    .load()
+                    .migrate();
+
+            assertEquals(2L, insertReturningId(connection, "SELECT count(*) FROM verification_document"));
+            insertDocument(connection, lister, null, "TITLE_DEED", "verification/new-property.pdf");
+            assertThrows(SQLException.class,
+                    () -> insertDocument(connection, lister, claim, "PASSPORT", "verification/still-refused.pdf"));
         }
     }
 }
