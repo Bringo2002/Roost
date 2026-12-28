@@ -339,10 +339,12 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
      * the title, building name, and location for tokens of 6+ characters.
      * Each token must match. Word order does not matter.
      */
+    // The /filter queries return unavailable listings too, like the public
+    // feed, always after every available one. The sort a caller passes on the
+    // Pageable is appended after that.
     @Query("""
           SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
           p.status = 'PUBLISHED' AND
-          p.available = true AND
           (:houseType IS NULL OR p.houseType = :houseType) AND
           (:minPrice IS NULL OR p.price >= :minPrice) AND
           (:maxPrice IS NULL OR p.price <= :maxPrice) AND
@@ -386,6 +388,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
               function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
               EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
           )
+            ORDER BY CASE WHEN p.available = false THEN 1 ELSE 0 END
           """)
     List<Property> filterProperties(
             @Param("houseType") String houseType,
@@ -420,7 +423,6 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     @Query("""
           SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
           p.status = 'PUBLISHED' AND
-          p.available = true AND
           (:houseType IS NULL OR p.houseType = :houseType) AND
           (:minPrice IS NULL OR p.price >= :minPrice) AND
           (:maxPrice IS NULL OR p.price <= :maxPrice) AND
@@ -464,7 +466,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
               function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
               EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
           )
-          ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, p.id DESC
+          ORDER BY CASE WHEN p.available = false THEN 1 ELSE 0 END, function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, p.id DESC
           """)
     List<Property> filterPropertiesByRelevance(
             @Param("houseType") String houseType,
@@ -499,7 +501,6 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     @Query("""
           SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
           p.status = 'PUBLISHED' AND
-          p.available = true AND
           (:houseType IS NULL OR p.houseType = :houseType) AND
           (:minPrice IS NULL OR p.price >= :minPrice) AND
           (:maxPrice IS NULL OR p.price <= :maxPrice) AND
@@ -543,7 +544,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
               function('roost_token_matches_fuzzy', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
               EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
           )
-          ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, p.id DESC
+          ORDER BY CASE WHEN p.available = false THEN 1 ELSE 0 END, function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, p.id DESC
           """)
     List<Property> filterPropertiesFuzzy(
             @Param("houseType") String houseType,
@@ -597,7 +598,6 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
           SELECT p FROM Property p LEFT JOIN FETCH p.owner
           LEFT JOIN ListingRankScore r ON r.propertyId = p.id WHERE
           p.status = 'PUBLISHED' AND
-          p.available = true AND
           (:houseType IS NULL OR p.houseType = :houseType) AND
           (:minPrice IS NULL OR p.price >= :minPrice) AND
           (:maxPrice IS NULL OR p.price <= :maxPrice) AND
@@ -641,7 +641,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
               function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
               EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
           )
-          ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, COALESCE(r.score, :unscoredScore) DESC, p.id DESC
+          ORDER BY CASE WHEN p.available = false THEN 1 ELSE 0 END, function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, COALESCE(r.score, :unscoredScore) DESC, p.id DESC
           """)
     List<Property> filterPropertiesRecommended(
             @Param("houseType") String houseType,
@@ -685,7 +685,6 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     @Query("""
           SELECT p FROM Property p LEFT JOIN FETCH p.owner WHERE
           p.status = 'PUBLISHED' AND
-          p.available = true AND
           (:houseType IS NULL OR p.houseType = :houseType) AND
           (:minPrice IS NULL OR p.price >= :minPrice) AND
           (:maxPrice IS NULL OR p.price <= :maxPrice) AND
@@ -729,7 +728,7 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
               function('roost_token_matches', p.title, p.buildingName, p.location, p.description, p.houseType, p.nearbyFacilities, CAST(:token6 AS string)) = true OR
               EXISTS (SELECT ca FROM Property p2 JOIN p2.customAmenities ca WHERE p2.id = p.id AND function('roost_contains', ca, CAST(:token6 AS string)) = true)
           )
-          """ + " ORDER BY function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, " + GeoSql.DISTANCE_KM + " ASC, p.id ASC")
+          """ + " ORDER BY CASE WHEN p.available = false THEN 1 ELSE 0 END, function('roost_search_rank', p.title, p.buildingName, p.location, p.description, CAST(:token1 AS string), CAST(:token2 AS string), CAST(:token3 AS string), CAST(:token4 AS string), CAST(:token5 AS string), CAST(:token6 AS string)) DESC, " + GeoSql.DISTANCE_KM + " ASC, p.id ASC")
     List<Property> filterPropertiesSortedByDistance(
             @Param("houseType") String houseType,
             @Param("minPrice") Double minPrice,

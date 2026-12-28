@@ -115,6 +115,24 @@ class PropertyRepositoryTest {
     }
 
     @Test
+    @DisplayName("filterProperties keeps unavailable listings, after the available ones, whatever the sort")
+    void filterPropertiesRanksUnavailableLast() {
+        listing(owner, "rented-cheap", "PUBLISHED", false, false).setPrice(5000);
+        listing(owner, "open-dear", "PUBLISHED", true, false).setPrice(20000);
+        listing(owner, "open-cheap", "PUBLISHED", true, false).setPrice(8000);
+        listing(owner, "draft", "DRAFT", true, false);
+        flushAndClear();
+
+        List<Property> result = propertyRepository.filterProperties(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null,
+                PageRequest.of(0, 20, org.springframework.data.domain.Sort.by("price")));
+
+        assertEquals(List.of("open-cheap", "open-dear", "rented-cheap"), titles(result));
+    }
+
+    @Test
     @DisplayName("ALL returns every one of the owner's listings, drafts first then newest first")
     void allFilterOrdersDraftsFirstThenNewestFirst() {
         seedMixedListings();
