@@ -45,6 +45,7 @@ class PropertyServiceSecurityTest {
     @Mock private com.roost.repository.MoveInInspectionRepository moveInInspectionRepository;
     @Mock private com.roost.repository.AuthorityClaimRepository authorityClaimRepository;
     @Mock private FileDeletionQueue fileDeletionQueue;
+    @Mock private com.roost.repository.VerificationDocumentRepository verificationDocumentRepository;
 
     @InjectMocks
     private PropertyService propertyService;
@@ -836,6 +837,58 @@ class PropertyServiceSecurityTest {
         var order = inOrder(fileDeletionQueue, propertyRepository);
         order.verify(fileDeletionQueue).queueListingFiles(existingProperty);
         order.verify(propertyRepository).delete(existingProperty);
+    }
+
+    private static com.roost.model.VerificationDocument storedDocument(
+            com.roost.model.VerificationDocument.DocType type, String key) {
+        com.roost.model.VerificationDocument document = new com.roost.model.VerificationDocument();
+        document.setDocType(type);
+        document.setStorageKey(key);
+        document.setAiOpinion("read from the document");
+        return document;
+    }
+
+    @Test
+    @DisplayName("deleteProperty removes a private document no other listing refers to")
+    void deleteProperty_retiresUnreferencedPrivateDocument() {
+        var document = storedDocument(com.roost.model.VerificationDocument.DocType.TITLE_DEED, "docs/deed");
+        existingProperty.setDocumentUrls(new ArrayList<>(java.util.List.of("private-doc:41")));
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(verificationDocumentRepository.findById(41L)).thenReturn(Optional.of(document));
+
+        propertyService.deleteProperty(10L);
+
+        verify(fileDeletionQueue).queuePrivateKey("docs/deed");
+        verify(verificationDocumentRepository).save(document);
+        org.junit.jupiter.api.Assertions.assertNotNull(document.getDeletedAt());
+        org.junit.jupiter.api.Assertions.assertNull(document.getAiOpinion());
+    }
+
+    @Test
+    @DisplayName("deleteProperty keeps a private document another listing still refers to")
+    void deleteProperty_keepsSharedPrivateDocument() {
+        existingProperty.setDocumentUrls(new ArrayList<>(java.util.List.of("private-doc:41")));
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(propertyRepository.isMediaUrlInUse("private-doc:41")).thenReturn(true);
+
+        propertyService.deleteProperty(10L);
+
+        verify(fileDeletionQueue, never()).queuePrivateKey(org.mockito.ArgumentMatchers.anyString());
+        verifyNoInteractions(verificationDocumentRepository);
+    }
+
+    @Test
+    @DisplayName("deleteProperty never removes an identity document")
+    void deleteProperty_keepsIdentityDocument() {
+        var passport = storedDocument(com.roost.model.VerificationDocument.DocType.PASSPORT, "docs/passport");
+        existingProperty.setDocumentUrls(new ArrayList<>(java.util.List.of("private-doc:42")));
+        when(propertyRepository.findById(10L)).thenReturn(Optional.of(existingProperty));
+        when(verificationDocumentRepository.findById(42L)).thenReturn(Optional.of(passport));
+
+        propertyService.deleteProperty(10L);
+
+        verify(fileDeletionQueue, never()).queuePrivateKey(org.mockito.ArgumentMatchers.anyString());
+        org.junit.jupiter.api.Assertions.assertNull(passport.getDeletedAt());
     }
 
     @Test

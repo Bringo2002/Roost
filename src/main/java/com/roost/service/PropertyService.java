@@ -872,11 +872,42 @@ public class PropertyService {
                             + "Mark it as rented to take it off the market.");
         }
         fileDeletionQueue.queueListingFiles(property);
+        // Copied first: the listing's collections go with the listing.
+        List<String> documents = property.getDocumentUrls() == null
+                ? List.of() : new ArrayList<>(property.getDocumentUrls());
         reviewRepository.deleteByProperty(property);
         propertyReportRepository.deleteByProperty(property);
         communityCheckRepository.deleteByProperty(property);
         applicationRepository.deleteByProperty(property);
         propertyRepository.delete(property);
+        retirePrivateDocuments(documents);
+    }
+
+    /**
+     * Removes the private ownership documents a deleted listing referred to,
+     * unless another listing still refers to them. The record stays, marked
+     * deleted, because the audit trail points at it; the file is queued for
+     * deletion after the retention period. Identity documents and documents
+     * belonging to an authority claim are not the listing's to remove.
+     *
+     * @param entries the deleted listing's document entries
+     */
+    private void retirePrivateDocuments(List<String> entries) {
+        for (String entry : entries) {
+            Long id = MediaUrlPolicy.privateDocumentId(entry);
+            if (id == null || propertyRepository.isMediaUrlInUse(entry)) {
+                continue;
+            }
+            verificationDocumentRepository.findById(id)
+                    .filter(d -> d.getDeletedAt() == null && d.getClaim() == null
+                            && d.getDocType() != null && !d.getDocType().isIdentity())
+                    .ifPresent(d -> {
+                        fileDeletionQueue.queuePrivateKey(d.getStorageKey());
+                        d.setAiOpinion(null);
+                        d.setDeletedAt(LocalDateTime.now());
+                        verificationDocumentRepository.save(d);
+                    });
+        }
     }
 
     /**
