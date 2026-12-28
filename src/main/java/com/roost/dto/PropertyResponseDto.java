@@ -111,7 +111,7 @@ public class PropertyResponseDto {
     private final PropertyVerification verification;
     private final boolean isDirectLandlord;
     private final boolean landlordEndorsed;
-    private final String endorsementToken;
+    private String endorsementToken; // not final: forEndorsementLink adds it
     private final String ownerVerifyName;
     private final String ownerVerifyPhone;
     private final String managerRole;
@@ -337,6 +337,22 @@ public class PropertyResponseDto {
      */
     public static List<PropertyResponseDto> from(List<Property> properties) {
         return properties.stream().map(PropertyResponseDto::new).toList();
+    }
+
+    /**
+     * View for whoever opens an endorsement link: the public view plus the
+     * token they already hold. No documents or verifier contact, because
+     * links get forwarded.
+     *
+     * @param p the property, may be null
+     * @return the DTO, or null if {@code p} is null
+     */
+    public static PropertyResponseDto forEndorsementLink(Property p) {
+        PropertyResponseDto dto = from(p);
+        if (dto != null) {
+            dto.endorsementToken = p.getEndorsementToken();
+        }
+        return dto;
     }
 
     /**
