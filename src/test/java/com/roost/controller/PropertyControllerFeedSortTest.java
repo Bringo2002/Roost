@@ -96,4 +96,24 @@ class PropertyControllerFeedSortTest {
         verify(propertyService).getAllProperties(eq(-1.28), eq(36.82), any(Pageable.class));
         verify(propertyService).getAllProperties(isNull(), isNull(), any(Pageable.class));
     }
+
+    @Test
+    @DisplayName("a country code limits the feed to that country, whatever its case")
+    void countryLimitsTheFeed() throws Exception {
+        mockMvc.perform(get("/api/properties")
+                        .param("country", " ke ").param("lat", "-1.28").param("lng", "36.82"))
+                .andExpect(status().isOk());
+
+        verify(propertyService).getAllPropertiesInCountry(
+                eq("KE"), eq(-1.28), eq(36.82), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("a country that is not a two-letter code is rejected")
+    void badCountryIsRejected() throws Exception {
+        mockMvc.perform(get("/api/properties").param("country", "Kenya"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(propertyService);
+    }
 }
