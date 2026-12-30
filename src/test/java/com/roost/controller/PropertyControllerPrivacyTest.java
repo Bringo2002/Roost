@@ -192,12 +192,12 @@ class PropertyControllerPrivacyTest {
     @Test
     @DisplayName("POST /api/properties/endorse/{token} returns the endorsed listing to the token holder")
     void endorseResponseIncludesToken() throws Exception {
-        when(propertyService.endorseListing(eq(TOKEN), eq("Mama Wanjiku"), eq("+254712345678")))
+        when(propertyService.endorseListing(eq(TOKEN), eq("Mama Wanjiku"), eq("sms-token")))
                 .thenReturn(property);
 
         mockMvc.perform(post("/api/properties/endorse/" + TOKEN)
                         .contentType("application/json")
-                        .content("{\"verifierName\":\"Mama Wanjiku\",\"verifierPhone\":\"+254712345678\"}"))
+                        .content("{\"verifierName\":\"Mama Wanjiku\",\"idToken\":\"sms-token\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.landlordEndorsed").value(true))
                 .andExpect(jsonPath("$.endorsementToken").value(TOKEN));

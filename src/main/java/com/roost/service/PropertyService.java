@@ -67,6 +67,7 @@ public class PropertyService {
     private final CommunityCheckRepository communityCheckRepository;
     private final ApplicationRepository applicationRepository;
     private final FirebasePushService firebasePushService;
+    private final FirebasePhoneAuthService firebasePhoneAuthService;
     private final PropertyRiskService propertyRiskService;
     private final ApplicationEventPublisher eventPublisher;
     private final GpsReadingPolicy gpsReadingPolicy;
@@ -98,7 +99,9 @@ public class PropertyService {
                             MoveInInspectionRepository moveInInspectionRepository,
                             AuthorityClaimRepository authorityClaimRepository,
                             FileDeletionQueue fileDeletionQueue,
-                            VerificationDocumentRepository verificationDocumentRepository) {
+                            VerificationDocumentRepository verificationDocumentRepository,
+                            FirebasePhoneAuthService firebasePhoneAuthService) {
+        this.firebasePhoneAuthService = firebasePhoneAuthService;
         this.propertyRepository = propertyRepository;
         this.userRepository = userRepository;
         this.communityCheckRepository = communityCheckRepository;
@@ -989,6 +992,17 @@ public class PropertyService {
             existing.setGpsVerified(false);
             existing.setGpsVerifiedAt(null);
         }
+        // An endorsement vouches for one owner number and one place.
+        if ((updated.getOwnerVerifyPhone() != null
+                && !java.util.Objects.equals(
+                        PhoneNumbers.e164(existing.getOwnerVerifyPhone()),
+                        PhoneNumbers.e164(updated.getOwnerVerifyPhone())))
+                || pinMoved(
+                        existing.getLatitude(), existing.getLongitude(),
+                        updated.getLatitude(), updated.getLongitude())
+                || addressTextChanged(previousAddress, updated.getLocation())) {
+            existing.setLandlordEndorsed(false);
+        }
         existing.setLatitude(updated.getLatitude());
         existing.setLongitude(updated.getLongitude());
         existing.setHouseType(updated.getHouseType());
@@ -1105,11 +1119,37 @@ public class PropertyService {
                 .orElseThrow(() -> ApiException.notFound("Listing not found with endorsement token: " + token));
     }
 
-    public Property endorseListing(String token, String verifierName, String verifierPhone) {
+    /**
+     * Records the property owner's approval. The link alone proves nothing,
+     * because the lister holds it too: the caller must also present a Firebase
+     * ID token for the owner phone recorded on the listing, obtained by SMS
+     * code. That number must not be the lister's own. Approval happens once.
+     */
+    public Property endorseListing(String token, String verifierName, String idToken) {
         Property property = getByEndorsementToken(token);
+        if (property.isLandlordEndorsed()) {
+            throw ApiException.conflict("This listing has already been endorsed.");
+        }
+        String ownerPhone = PhoneNumbers.e164(property.getOwnerVerifyPhone());
+        if (ownerPhone == null) {
+            throw ApiException.badRequest("This listing has no valid owner phone number.");
+        }
+        User lister = property.getOwner();
+        if (lister == null || !lister.isPhoneVerified()) {
+            throw ApiException.forbidden("The lister must verify their own phone number first.");
+        }
+        if (ownerPhone.equals(PhoneNumbers.e164(lister.getPhone()))
+                || ownerPhone.equals(PhoneNumbers.e164(property.getCaretakerPhone()))) {
+            throw ApiException.forbidden("The owner's number must differ from the lister's.");
+        }
+        String provenPhone = PhoneNumbers.e164(firebasePhoneAuthService.verifyPhoneToken(idToken));
+        if (!ownerPhone.equals(provenPhone)) {
+            throw ApiException.forbidden("Verify the owner's phone number by SMS to endorse this listing.");
+        }
         property.setLandlordEndorsed(true);
         property.setOwnerVerifyName(verifierName);
-        property.setOwnerVerifyPhone(verifierPhone);
+        property.setOwnerVerifyPhone(ownerPhone);
+        recomputeVerification(property);
         return populateRatings(propertyRepository.save(property));
     }
 
