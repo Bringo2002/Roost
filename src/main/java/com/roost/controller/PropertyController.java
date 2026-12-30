@@ -93,6 +93,21 @@ public class PropertyController {
         return PageRequest.of(safePage, cappedSize);
     }
 
+    /**
+     * Rejects a position that cannot be on Earth. Left alone, an out-of-range or NaN
+     * coordinate builds a search area that matches nothing, and the caller quietly gets
+     * an empty list. Either coordinate may be absent, which means "no position"; one that
+     * is given must be a real latitude or longitude.
+     */
+    private static void requireValidPosition(Double lat, Double lng) {
+        if (lat != null && !(Double.isFinite(lat) && lat >= -90 && lat <= 90)) {
+            throw ApiException.badRequest("lat must be a number between -90 and 90");
+        }
+        if (lng != null && !(Double.isFinite(lng) && lng >= -180 && lng <= 180)) {
+            throw ApiException.badRequest("lng must be a number between -180 and 180");
+        }
+    }
+
     @GetMapping
     public List<PropertyResponseDto> getAllProperties(
             @RequestParam(required = false) Double lat,
@@ -106,6 +121,7 @@ public class PropertyController {
             @RequestParam(required = false) String country,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
+        requireValidPosition(lat, lng);
         if (sort != null && !sort.isBlank() && !"for_you".equalsIgnoreCase(sort.trim())) {
             throw ApiException.badRequest("Unknown sort '" + sort + "'. Expected: for_you");
         }
@@ -130,6 +146,7 @@ public class PropertyController {
             @RequestParam(defaultValue = "10") double radius,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
+        requireValidPosition(lat, lng);
         // Paginated by default (like every other list endpoint here): a wide
         // radius would otherwise return every PUBLISHED listing in range in
         // a single response.
@@ -174,6 +191,7 @@ public class PropertyController {
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
+        requireValidPosition(lat, lng);
         PropertySort order = null;
         if (sort != null && !sort.isBlank()) {
             order = PropertySort.fromParam(sort).orElseThrow(() ->
