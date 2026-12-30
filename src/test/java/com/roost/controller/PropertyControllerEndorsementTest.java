@@ -57,7 +57,7 @@ class PropertyControllerEndorsementTest {
         when(propertyService.endorseListing("token", "A", "1")).thenReturn(listing());
 
         assertNoPrivateDetails(controller
-                .endorseListing("token", Map.of("verifierName", "A", "verifierPhone", "1"))
+                .endorseListing("token", Map.of("verifierName", "A", "idToken", "1"))
                 .getBody());
     }
 }

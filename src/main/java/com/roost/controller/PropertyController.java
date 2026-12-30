@@ -922,12 +922,13 @@ public class PropertyController {
     @PostMapping("/endorse/{token}")
     public ResponseEntity<?> endorseListing(@PathVariable String token, @RequestBody Map<String, String> body) {
         String verifierName = body.get("verifierName");
-        String verifierPhone = body.get("verifierPhone");
-        if (verifierName == null || verifierName.isBlank() || verifierPhone == null || verifierPhone.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "verifierName and verifierPhone are required"));
+        String idToken = body.get("idToken");
+        if (verifierName == null || verifierName.isBlank() || idToken == null || idToken.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error",
+                    "Update Roost, then verify the owner's phone by SMS to endorse."));
         }
         return ResponseEntity.ok(PropertyResponseDto.forEndorsementLink(
-                propertyService.endorseListing(token, verifierName, verifierPhone)));
+                propertyService.endorseListing(token, verifierName, idToken)));
     }
 
     private static final String MEDIA_NOT_OURS =

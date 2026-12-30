@@ -31,7 +31,8 @@ class PropertyServiceDocumentRefsTest {
     void setUp() {
         documents = mock(VerificationDocumentRepository.class);
         service = new PropertyService(null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, documents);
+                null, null, null, documents,
+                org.mockito.Mockito.mock(FirebasePhoneAuthService.class));
         lister = new User();
         lister.setId(7L);
         lister.setRole(Role.LANDLORD);
