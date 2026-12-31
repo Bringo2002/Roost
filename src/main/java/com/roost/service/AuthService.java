@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 @Transactional
@@ -27,17 +28,20 @@ public class AuthService {
     private final JwtService jwtService;
     private final AuthenticationManager authenticationManager;
     private final GoogleAuthService googleAuthService;
+    private final PropertyService propertyService;
 
     public AuthService(UserRepository userRepository,
                         PasswordEncoder passwordEncoder,
                         JwtService jwtService,
                         AuthenticationManager authenticationManager,
-                        GoogleAuthService googleAuthService) {
+                        GoogleAuthService googleAuthService,
+                        PropertyService propertyService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.authenticationManager = authenticationManager;
         this.googleAuthService = googleAuthService;
+        this.propertyService = propertyService;
     }
 
     public AuthResponse signup(SignupRequest request) {
@@ -127,7 +131,7 @@ public class AuthService {
 
     public UserProfileResponse updateProfile(User user, Map<String, String> updates) {
         if (updates.containsKey("name")) user.setName(updates.get("name"));
-        if (updates.containsKey("phone")) user.setPhone(updates.get("phone"));
+        boolean lostPhoneProof = updates.containsKey("phone") && changePhone(user, updates.get("phone"));
         if (updates.containsKey("avatarUrl")) {
             String url = updates.get("avatarUrl");
             if (url == null || url.trim().isEmpty()) {
@@ -141,7 +145,29 @@ public class AuthService {
             }
         }
         userRepository.save(user);
+        if (lostPhoneProof) propertyService.recomputeVerificationForOwner(user);
         return toProfileResponse(user);
+    }
+
+    /**
+     * Stores a new phone number. The SMS check proved one particular number, so
+     * a different one is unverified until it is checked too. A verified number
+     * sent back in another spelling is left as it was proved.
+     *
+     * @return true when the account lost its verified mark
+     */
+    private boolean changePhone(User user, String phone) {
+        if (!user.isPhoneVerified()) {
+            user.setPhone(phone);
+            return false;
+        }
+        String proved = PhoneNumbers.e164(user.getPhone());
+        boolean sameNumber = Objects.equals(user.getPhone(), phone)
+                || (proved != null && proved.equals(PhoneNumbers.e164(phone)));
+        if (sameNumber) return false;
+        user.setPhone(phone);
+        user.setPhoneVerified(false);
+        return true;
     }
 
     /**

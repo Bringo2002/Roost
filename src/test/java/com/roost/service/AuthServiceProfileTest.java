@@ -14,8 +14,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * The profile response tells the app whether the account was created through
@@ -30,6 +35,7 @@ class AuthServiceProfileTest {
     @Mock private JwtService jwtService;
     @Mock private AuthenticationManager authenticationManager;
     @Mock private GoogleAuthService googleAuthService;
+    @Mock private PropertyService propertyService;
 
     @InjectMocks
     private AuthService authService;
@@ -58,5 +64,46 @@ class AuthServiceProfileTest {
         UserProfileResponse profile = authService.getProfile(account(false));
 
         assertFalse(profile.isEmailVerified());
+    }
+
+    private User verifiedAccount() {
+        User user = account(true);
+        user.setPhone("+254712345678");
+        user.setPhoneVerified(true);
+        return user;
+    }
+
+    @Test
+    @DisplayName("changing the number removes the verified mark and rechecks listings")
+    void newNumberIsUnverified() {
+        User user = verifiedAccount();
+
+        authService.updateProfile(user, Map.of("phone", "+254700000001"));
+
+        assertEquals("+254700000001", user.getPhone());
+        assertFalse(user.isPhoneVerified());
+        verify(propertyService).recomputeVerificationForOwner(user);
+    }
+
+    @Test
+    @DisplayName("the same number spelled differently stays verified")
+    void sameNumberStaysVerified() {
+        User user = verifiedAccount();
+
+        authService.updateProfile(user, Map.of("phone", "0712 345 678"));
+
+        assertEquals("+254712345678", user.getPhone());
+        assertTrue(user.isPhoneVerified());
+        verifyNoInteractions(propertyService);
+    }
+
+    @Test
+    @DisplayName("clearing the number removes the verified mark")
+    void clearedNumberIsUnverified() {
+        User user = verifiedAccount();
+
+        authService.updateProfile(user, Map.of("phone", ""));
+
+        assertFalse(user.isPhoneVerified());
     }
 }
