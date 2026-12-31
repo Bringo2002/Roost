@@ -19,8 +19,6 @@ public interface UserNotificationRepository extends JpaRepository<UserNotificati
 
     Optional<UserNotification> findByIdAndUserId(Long id, Long userId);
 
-    Optional<UserNotification> findByUserIdAndGroupKey(Long userId, String groupKey);
-
     long countByUserIdAndReadFalse(Long userId);
 
     /** Marks everything belonging to one user as read. */
@@ -33,6 +31,23 @@ public interface UserNotificationRepository extends JpaRepository<UserNotificati
     @Query("UPDATE UserNotification n SET n.read = true "
             + "WHERE n.userId = :userId AND n.groupKey = :groupKey AND n.read = false")
     int markReadByGroupKey(@Param("userId") Long userId, @Param("groupKey") String groupKey);
+
+    /**
+     * Adds a conversation's entry, or refreshes the one it has. One statement,
+     * so two messages arriving together cannot collide.
+     */
+    @Modifying
+    @Query(value = """
+            INSERT INTO user_notifications
+                (user_id, type, title, body, sender_id, group_key, is_read, created_at)
+            VALUES (:userId, :type, :title, :body, :senderId, :groupKey, FALSE, now())
+            ON CONFLICT (user_id, group_key) DO UPDATE SET
+                title = EXCLUDED.title, body = EXCLUDED.body,
+                is_read = FALSE, created_at = EXCLUDED.created_at
+            """, nativeQuery = true)
+    void upsertChat(@Param("userId") Long userId, @Param("type") String type,
+                    @Param("title") String title, @Param("body") String body,
+                    @Param("senderId") Long senderId, @Param("groupKey") String groupKey);
 
     void deleteByUserId(Long userId);
 
