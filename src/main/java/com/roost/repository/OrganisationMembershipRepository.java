@@ -4,10 +4,14 @@ import com.roost.model.MembershipRole;
 import com.roost.model.MembershipStatus;
 import com.roost.model.OrganisationMembership;
 import com.roost.model.User;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
@@ -80,4 +84,22 @@ public interface OrganisationMembershipRepository extends JpaRepository<Organisa
      * @return how many memberships match
      */
     long countByOrganisation_IdAndRoleAndStatus(Long organisationId, MembershipRole role, MembershipStatus status);
+
+    /**
+     * Locks the row, so an invitation cannot be accepted and withdrawn at once.
+     *
+     * @param id the membership
+     * @return the membership
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from OrganisationMembership m where m.id = :id")
+    Optional<OrganisationMembership> findForUpdate(@Param("id") Long id);
+
+    /**
+     * @param organisationId the organisation
+     * @param user           the person
+     * @param excluded       the status to ignore, normally {@code REMOVED}
+     * @return whether that person already has a membership
+     */
+    boolean existsByOrganisation_IdAndUserAndStatusNot(Long organisationId, User user, MembershipStatus excluded);
 }
