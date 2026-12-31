@@ -49,7 +49,8 @@ class AdminListingServiceTest {
     void setUp() {
         propertyService = mock(PropertyService.class);
         auditService = mock(AdminAuditService.class);
-        service = new AdminListingService(propertyService, auditService);
+        service = new AdminListingService(propertyService, auditService,
+                org.mockito.Mockito.mock(com.roost.service.FirebasePushService.class));
 
         admin = new User();
         admin.setId(99L);

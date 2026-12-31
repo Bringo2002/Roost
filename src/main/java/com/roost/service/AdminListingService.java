@@ -2,6 +2,7 @@ package com.roost.service;
 
 import com.roost.exception.ApiException;
 import com.roost.model.AdminAuditLog;
+import com.roost.model.NotificationType;
 import com.roost.model.Property;
 import com.roost.model.User;
 import org.springframework.stereotype.Service;
@@ -32,7 +33,11 @@ public class AdminListingService {
     private final PropertyService propertyService;
     private final AdminAuditService auditService;
 
-    public AdminListingService(PropertyService propertyService, AdminAuditService auditService) {
+    private final FirebasePushService pushService;
+
+    public AdminListingService(PropertyService propertyService, AdminAuditService auditService,
+                               FirebasePushService pushService) {
+        this.pushService = pushService;
         this.propertyService = propertyService;
         this.auditService = auditService;
     }
@@ -153,9 +158,15 @@ public class AdminListingService {
      */
     public void deleteListing(User admin, Long id, String reason) {
         requireReasonFits(reason);
-        Map<String, Object> snapshot = listingSnapshot(propertyService.getPropertyById(id));
+        Property listing = propertyService.getPropertyById(id);
+        Map<String, Object> snapshot = listingSnapshot(listing);
         propertyService.deleteProperty(id);
         auditService.record(admin, AdminAction.LISTING_DELETED, id, reason, snapshot, null);
+        // Last, so a deletion that rolls back above tells nobody.
+        String why = reason == null || reason.isBlank() ? "" : " Reason: " + reason.trim();
+        pushService.sendToUser(listing.getOwner(), "Listing removed",
+                "Your listing \"" + listing.getTitle() + "\" was removed by our team." + why,
+                Map.of("type", NotificationType.LISTING_REMOVED.key()));
     }
 
     /** Checked before anything changes, so a reason the log cannot hold fails cleanly instead of mid-action. */
