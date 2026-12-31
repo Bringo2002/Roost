@@ -46,7 +46,7 @@ class OrganisationMigrationTest {
         assertThrows(SQLException.class, () -> statement.execute(member + "'OWNER', 'ACTIVE', now())"));
         assertThrows(SQLException.class, () -> statement.execute(member + "'STAFF', 'GONE', now())"));
         statement.execute(member + "'ORG_ADMIN', 'ACTIVE', now())");
-        assertThrows(SQLException.class, () -> statement.execute(member + "'STAFF', 'INVITED', now())"));
+        assertThrows(SQLException.class, () -> statement.execute(member + "'STAFF', 'SUSPENDED', now())"));
         statement.execute(member + "'STAFF', 'REMOVED', now())");
     }
 
@@ -94,6 +94,32 @@ class OrganisationMigrationTest {
         try (Connection connection = connect(url);
              Statement statement = connection.createStatement()) {
             assertRulesHold(statement);
+        }
+    }
+
+    @Test
+    @DisplayName("invitations need a number, members need a user, and the audit log cannot be changed")
+    void invitationAndAuditRulesAreEnforced() throws Exception {
+        try (Connection connection = connect(MigratedDatabases.create("org_invitations"));
+             Statement statement = connection.createStatement()) {
+            long user = insertedId(statement,
+                    "INSERT INTO users (name, email, role) VALUES ('a', 'a@example.com', 'TENANT')");
+            long org = insertedId(statement,
+                    "INSERT INTO organisation (legal_name, created_by) VALUES ('Acme', " + user + ")");
+            String invite = "INSERT INTO organisation_membership "
+                    + "(organisation_id, role, status, invited_phone, expires_at) VALUES (" + org + ", 'STAFF', ";
+
+            assertThrows(SQLException.class, () -> statement.execute(invite + "'INVITED', NULL, now())"));
+            assertThrows(SQLException.class, () -> statement.execute(invite + "'ACTIVE', '+254712345678', now())"));
+            statement.execute(invite + "'INVITED', '+254712345678', now())");
+
+            statement.execute("INSERT INTO organisation_audit_event "
+                    + "(organisation_id, actor_id, action, target_type) VALUES ("
+                    + org + ", " + user + ", 'MEMBER_INVITED', 'MEMBERSHIP')");
+            assertThrows(SQLException.class, () -> statement.execute(
+                    "UPDATE organisation_audit_event SET action = 'CHANGED'"));
+            assertThrows(SQLException.class, () -> statement.execute("DELETE FROM organisation_audit_event"));
+            assertThrows(SQLException.class, () -> statement.execute("TRUNCATE organisation_audit_event"));
         }
     }
 
