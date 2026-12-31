@@ -24,7 +24,8 @@ public enum NotificationType {
     APPLICATION_STATUS_UPDATE("application_status_update"),
     AVAILABILITY_CONFIRMED("availability_confirmed"),
     AVAILABILITY_EXPIRED("availability_expired"),
-    LISTING_MARKED_RENTED("listing_marked_rented");
+    LISTING_MARKED_RENTED("listing_marked_rented"),
+    LISTING_REMOVED("listing_removed");
 
     private final String key;
 
