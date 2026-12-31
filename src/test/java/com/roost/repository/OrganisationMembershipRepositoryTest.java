@@ -22,6 +22,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.time.LocalDateTime;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -81,7 +83,7 @@ class OrganisationMembershipRepositoryTest {
         em.persistAndFlush(member(alice, MembershipStatus.ACTIVE));
 
         assertThrows(PersistenceException.class,
-                () -> em.persistAndFlush(member(alice, MembershipStatus.INVITED)));
+                () -> em.persistAndFlush(member(alice, MembershipStatus.SUSPENDED)));
     }
 
     @Test
@@ -110,5 +112,43 @@ class OrganisationMembershipRepositoryTest {
                 acme.getId(), alice, MembershipStatus.ACTIVE).isPresent());
         assertTrue(memberships.findByOrganisation_IdAndUserAndStatus(
                 acme.getId(), bob, MembershipStatus.ACTIVE).isEmpty());
+    }
+
+    private OrganisationMembership invite(String phone, LocalDateTime expiresAt) {
+        return OrganisationMembership.invitation(
+                acme, phone, MembershipRole.STAFF, alice, LocalDateTime.now(), expiresAt);
+    }
+
+    @Test
+    @DisplayName("a number has one open invitation per organisation")
+    void oneOpenInvitationPerNumber() {
+        em.persistAndFlush(invite("+254712345678", LocalDateTime.now().plusDays(14)));
+
+        assertThrows(PersistenceException.class, () -> em.persistAndFlush(
+                invite("+254712345678", LocalDateTime.now().plusDays(14))));
+    }
+
+    @Test
+    @DisplayName("expired invitations are not offered")
+    void expiredInvitationsAreLeftOut() {
+        em.persist(invite("+254712345678", LocalDateTime.now().minusDays(1)));
+        em.flush();
+
+        assertTrue(memberships.findByInvitedPhoneAndStatusAndExpiresAtAfter("+254712345678",
+                MembershipStatus.INVITED, LocalDateTime.now(), PageRequest.of(0, 20)).isEmpty());
+    }
+
+    @Test
+    @DisplayName("accepting an invitation gives it a user, once")
+    void acceptingActivates() {
+        OrganisationMembership invitation = em.persistAndFlush(
+                invite("+254712345678", LocalDateTime.now().plusDays(14)));
+
+        invitation.accept(bob, LocalDateTime.now());
+        em.flush();
+
+        assertEquals(MembershipStatus.ACTIVE, invitation.getStatus());
+        assertEquals(bob, invitation.getUser());
+        assertThrows(IllegalStateException.class, () -> invitation.accept(bob, LocalDateTime.now()));
     }
 }

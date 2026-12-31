@@ -1,5 +1,6 @@
 package com.roost.repository;
 
+import com.roost.model.MembershipRole;
 import com.roost.model.MembershipStatus;
 import com.roost.model.OrganisationMembership;
 import com.roost.model.User;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 /** Who belongs to which organisation. */
@@ -33,4 +35,49 @@ public interface OrganisationMembershipRepository extends JpaRepository<Organisa
     @EntityGraph(attributePaths = "organisation")
     Optional<OrganisationMembership> findByOrganisation_IdAndUserAndStatus(
             Long organisationId, User user, MembershipStatus status);
+
+    /**
+     * @param phone    a verified number in E.164 form
+     * @param status   normally {@code INVITED}
+     * @param now      invitations expiring at or before this are left out
+     * @param pageable page and order
+     * @return one page of invitations to that number, organisations loaded
+     */
+    @EntityGraph(attributePaths = "organisation")
+    Slice<OrganisationMembership> findByInvitedPhoneAndStatusAndExpiresAtAfter(
+            String phone, MembershipStatus status, LocalDateTime now, Pageable pageable);
+
+    /**
+     * @param organisationId the organisation
+     * @param phone          an invited number in E.164 form
+     * @param status         normally {@code INVITED}
+     * @return the invitation, expired or not
+     */
+    Optional<OrganisationMembership> findByOrganisation_IdAndInvitedPhoneAndStatus(
+            Long organisationId, String phone, MembershipStatus status);
+
+    /**
+     * @param organisationId the organisation
+     * @param excluded       the status to leave out
+     * @param pageable       page and order
+     * @return one page of members and invitations, users loaded
+     */
+    @EntityGraph(attributePaths = "user")
+    Slice<OrganisationMembership> findByOrganisation_IdAndStatusNot(
+            Long organisationId, MembershipStatus excluded, Pageable pageable);
+
+    /**
+     * @param id             the membership
+     * @param organisationId the organisation it must belong to
+     * @return the membership, only if it is that organisation's
+     */
+    Optional<OrganisationMembership> findByIdAndOrganisation_Id(Long id, Long organisationId);
+
+    /**
+     * @param organisationId the organisation
+     * @param role           the role to count
+     * @param status         the status to count
+     * @return how many memberships match
+     */
+    long countByOrganisation_IdAndRoleAndStatus(Long organisationId, MembershipRole role, MembershipStatus status);
 }
