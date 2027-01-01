@@ -27,7 +27,8 @@ import static org.mockito.Mockito.when;
 class AuthorizationServiceTest {
 
     private final OrganisationMembershipRepository memberships = mock(OrganisationMembershipRepository.class);
-    private final AuthorizationService authorization = new AuthorizationService(memberships);
+    private final AuthorizationService authorization = new AuthorizationService(memberships,
+            mock(com.roost.repository.PropertyAssignmentRepository.class));
 
     private static User user(long id, Role role) {
         User u = new User();
