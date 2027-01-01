@@ -107,12 +107,23 @@ class VerificationDocumentServiceTest {
     }
 
     @Test
-    @DisplayName("only listers may submit")
-    void tenantsAreRefused() {
+    @DisplayName("an account that is not a landlord may submit identity documents")
+    void tenantsMaySubmitIdentity() {
+        lister.setRole(Role.TENANT);
+
+        VerificationDocument saved =
+                service.submitIdentityDocument(lister, VerificationDocument.DocType.PASSPORT, JPEG);
+
+        assertEquals(VerificationDocument.Status.SUBMITTED, saved.getStatus());
+    }
+
+    @Test
+    @DisplayName("property documents still need a landlord")
+    void tenantsCannotSubmitPropertyDocuments() {
         lister.setRole(Role.TENANT);
 
         assertRejected(HttpStatus.FORBIDDEN,
-                () -> service.submitIdentityDocument(lister, VerificationDocument.DocType.PASSPORT, JPEG));
+                () -> service.submitPropertyDocument(lister, VerificationDocument.DocType.TITLE_DEED, JPEG));
         verify(storage, never()).store(any(byte[].class), any(VerificationFilePolicy.Accepted.class));
     }
 

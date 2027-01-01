@@ -66,25 +66,23 @@ public class VerificationDocumentService {
     }
 
     /**
-     * Stores one identity document for a lister.
+     * Stores one identity document. Any signed-in account may send one: an
+     * organisation admin needs a verified identity without being a landlord.
      *
      * <p>Sending a document of a type already on file replaces the earlier
-     * one, unless a reviewer already accepted it. Once the lister's identity
+     * one, unless a reviewer already accepted it. Once the person's identity
      * is verified, documents can no longer be changed here.
      *
-     * @param user the signed-in lister
+     * @param user the signed-in person
      * @param type which document this is; must be an identity type
      * @param data the file bytes, checked by {@link VerificationFilePolicy}
      * @return the saved record
-     * @throws ApiException 400 for a bad type or file, 403 if not a lister, 409 if the
+     * @throws ApiException 400 for a bad type or file, 409 if the
      *                      document or identity is already accepted, 429 after too many
      *                      uploads, 503 if private storage is not available
      */
     @Transactional
     public VerificationDocument submitIdentityDocument(User user, VerificationDocument.DocType type, byte[] data) {
-        if (user.getRole() != Role.LANDLORD) {
-            throw ApiException.forbidden("Only listers can submit verification documents.");
-        }
         if (type == null || !type.isIdentity()) {
             throw ApiException.badRequest("Choose an identity document: national ID front, national ID back, or passport.");
         }
