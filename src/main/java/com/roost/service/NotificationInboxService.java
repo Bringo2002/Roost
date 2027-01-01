@@ -41,14 +41,13 @@ public class NotificationInboxService {
         if (recipient == null || recipient.getId() == null) return;
         String type = data.getOrDefault("type", "system");
         Long senderId = id(data, "senderId");
-        String groupKey = NotificationType.CHAT.key().equals(type) && senderId != null
-                ? UserNotification.chatGroupKey(senderId)
-                : null;
+        if (NotificationType.CHAT.key().equals(type) && senderId != null) {
+            notifications.upsertChat(recipient.getId(), type, cut(title, 255), cut(body, 1000),
+                    senderId, UserNotification.chatGroupKey(senderId));
+            return;
+        }
 
-        UserNotification entry = groupKey == null
-                ? new UserNotification()
-                : notifications.findByUserIdAndGroupKey(recipient.getId(), groupKey)
-                        .orElseGet(UserNotification::new);
+        UserNotification entry = new UserNotification();
         entry.setUserId(recipient.getId());
         entry.setType(type);
         entry.setTitle(cut(title, 255));
@@ -56,7 +55,6 @@ public class NotificationInboxService {
         entry.setPropertyId(id(data, "propertyId"));
         entry.setSenderId(senderId);
         entry.setApplicationId(id(data, "applicationId"));
-        entry.setGroupKey(groupKey);
         entry.setRead(false);
         entry.setCreatedAt(Instant.now());
         notifications.save(entry);

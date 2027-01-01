@@ -6,7 +6,6 @@ import com.roost.model.UserNotification;
 import com.roost.repository.UserNotificationRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -14,10 +13,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Map;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -33,17 +31,11 @@ class NotificationInboxServiceTest {
     }
 
     @Test
-    void aSecondMessageFromOneSenderReusesTheirEntry() {
-        UserNotification existing = new UserNotification();
-        existing.setRead(true);
-        when(notifications.findByUserIdAndGroupKey(1L, "chat:9")).thenReturn(Optional.of(existing));
-
+    void aChatMessageIsWrittenInOneStatement() {
         inbox.record(user(), "Amina", "Sent you a message", Map.of("type", "chat", "senderId", "9"));
 
-        ArgumentCaptor<UserNotification> saved = ArgumentCaptor.forClass(UserNotification.class);
-        verify(notifications).save(saved.capture());
-        assertSame(existing, saved.getValue());
-        assertFalse(saved.getValue().isRead());
+        verify(notifications).upsertChat(1L, "chat", "Amina", "Sent you a message", 9L, "chat:9");
+        verifyNoMoreInteractions(notifications);
     }
 
     @Test
