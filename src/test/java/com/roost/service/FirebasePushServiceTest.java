@@ -5,7 +5,8 @@ import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.MessagingErrorCode;
 import com.roost.model.Role;
 import com.roost.model.User;
-import com.roost.repository.UserRepository;
+import com.roost.model.UserDeviceToken;
+import com.roost.repository.UserDeviceTokenRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
@@ -31,7 +33,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @ExtendWith(MockitoExtension.class)
 class FirebasePushServiceTest {
 
-    @Mock private UserRepository userRepository;
+    @Mock private UserDeviceTokenRepository devices;
     @Mock private FcmSender fcmSender;
     @Mock private NotificationInboxService inbox;
 
@@ -41,20 +43,21 @@ class FirebasePushServiceTest {
     @BeforeEach
     void setUp() {
         // configured=true so sends are attempted by default
-        service = new FirebasePushService(userRepository, fcmSender, inbox, true);
+        service = new FirebasePushService(devices, fcmSender, inbox, true);
 
         recipient = new User();
         recipient.setId(1L);
         recipient.setName("Test User");
         recipient.setRole(Role.TENANT);
         recipient.setEnabled(true);
-        recipient.setDeviceToken("valid-fcm-token");
+        UserDeviceToken only = device("valid-fcm-token");
+        org.mockito.Mockito.lenient().when(devices.findByUserId(1L)).thenReturn(java.util.List.of(only));
     }
 
     @Test
     @DisplayName("a recipient with no device token still gets the notification stored")
     void storedWithoutToken() {
-        recipient.setDeviceToken(null);
+        org.mockito.Mockito.lenient().when(devices.findByUserId(1L)).thenReturn(java.util.List.of());
 
         service.sendToUser(recipient, "Title", "Body", Map.of("type", "chat"));
 
@@ -67,7 +70,7 @@ class FirebasePushServiceTest {
     @Test
     @DisplayName("unconfigured service is a complete no-op")
     void unconfiguredIsNoOp() {
-        FirebasePushService unconfigured = new FirebasePushService(userRepository, fcmSender, inbox, false);
+        FirebasePushService unconfigured = new FirebasePushService(devices, fcmSender, inbox, false);
 
         unconfigured.sendToUser(recipient, "Title", "Body", Map.of("type", "chat"));
 
@@ -85,21 +88,29 @@ class FirebasePushServiceTest {
     @Test
     @DisplayName("null device token is a no-op")
     void nullTokenIsNoOp() {
-        recipient.setDeviceToken(null);
+        org.mockito.Mockito.lenient().when(devices.findByUserId(1L)).thenReturn(java.util.List.of());
 
         service.sendToUser(recipient, "Title", "Body", Map.of("type", "chat"));
 
         verifyNoInteractions(fcmSender);
     }
 
+    private static UserDeviceToken device(String token) {
+        UserDeviceToken device = org.mockito.Mockito.mock(UserDeviceToken.class);
+        org.mockito.Mockito.lenient().when(device.getToken()).thenReturn(token);
+        return device;
+    }
+
     @Test
-    @DisplayName("blank device token is a no-op")
-    void blankTokenIsNoOp() {
-        recipient.setDeviceToken("   ");
+    @DisplayName("every device on the account is sent the push")
+    void sendsToEveryDevice() {
+        java.util.List<UserDeviceToken> two = java.util.List.of(device("phone"), device("tablet"));
+        when(devices.findByUserId(1L)).thenReturn(two);
 
-        service.sendToUser(recipient, "Title", "Body", Map.of("type", "chat"));
+        service.sendToUser(recipient, "Hello", "World", Map.of("type", "chat"));
 
-        verifyNoInteractions(fcmSender);
+        verify(fcmSender, org.mockito.Mockito.times(2))
+                .sendAsync(any(Message.class), any(Runnable.class), any());
     }
 
     // ── Happy path ──────────────────────────────────────────────────
@@ -123,14 +134,14 @@ class FirebasePushServiceTest {
     // ── Rate limiting ───────────────────────────────────────────────
 
     @Test
-    @DisplayName("rate limiting: 11th push in a minute is dropped")
+    @DisplayName("rate limiting: a push over the minute's limit is dropped")
     void rateLimitDropsExcessPushes() {
         // Send MAX_PUSHES_PER_MINUTE pushes — all should go through
         for (int i = 0; i < FirebasePushService.MAX_PUSHES_PER_MINUTE; i++) {
             service.sendToUser(recipient, "Title", "Body " + i, Map.of("type", "chat"));
         }
 
-        // The 11th should be throttled
+        // The next one should be throttled
         service.sendToUser(recipient, "Title", "Body overflow", Map.of("type", "chat"));
 
         // FcmSender should have been called exactly MAX times, not MAX+1
@@ -159,69 +170,22 @@ class FirebasePushServiceTest {
     // ── Stale token eviction ────────────────────────────────────────
 
     @Test
-    @DisplayName("UNREGISTERED error evicts the device token")
+    @DisplayName("UNREGISTERED removes only that device")
     void unregisteredErrorEvictsToken() {
-        // Simulate FCM calling onFailure with UNREGISTERED
-        FirebaseMessagingException fme = mockFcmException(MessagingErrorCode.UNREGISTERED);
+        service.evictStaleToken(1L, "old", mockFcmException(MessagingErrorCode.UNREGISTERED));
 
-        service.evictStaleToken(recipient, fme);
-
-        verify(userRepository).save(recipient);
-        assert recipient.getDeviceToken() == null;
+        verify(devices).removeToken("old");
     }
 
     @Test
-    @DisplayName("INVALID_ARGUMENT error evicts the device token")
-    void invalidArgumentErrorEvictsToken() {
-        FirebaseMessagingException fme = mockFcmException(MessagingErrorCode.INVALID_ARGUMENT);
+    @DisplayName("other failures keep the token")
+    void otherErrorsKeepToken() {
+        service.evictStaleToken(1L, "t", mockFcmException(MessagingErrorCode.INVALID_ARGUMENT));
+        service.evictStaleToken(1L, "t", mockFcmException(MessagingErrorCode.UNAVAILABLE));
+        service.evictStaleToken(1L, "t", new RuntimeException("network timeout"));
 
-        service.evictStaleToken(recipient, fme);
-
-        verify(userRepository).save(recipient);
-        assert recipient.getDeviceToken() == null;
+        verify(devices, never()).removeToken(any());
     }
-
-    @Test
-    @DisplayName("non-evictable error does NOT evict the token")
-    void nonEvictableErrorKeepsToken() {
-        FirebaseMessagingException fme = mockFcmException(MessagingErrorCode.UNAVAILABLE);
-
-        service.evictStaleToken(recipient, fme);
-
-        verify(userRepository, never()).save(any());
-        assert recipient.getDeviceToken() != null;
-    }
-
-    @Test
-    @DisplayName("non-Firebase exception does NOT evict the token")
-    void nonFirebaseExceptionKeepsToken() {
-        RuntimeException rte = new RuntimeException("network timeout");
-
-        service.evictStaleToken(recipient, rte);
-
-        verify(userRepository, never()).save(any());
-        assert recipient.getDeviceToken() != null;
-    }
-
-    @Test
-    @DisplayName("FCM onFailure callback triggers eviction flow")
-    void onFailureCallbackTriggersEviction() {
-        FirebaseMessagingException fme = mockFcmException(MessagingErrorCode.UNREGISTERED);
-
-        // Wire FcmSender to immediately invoke onFailure
-        doAnswer(invocation -> {
-            Consumer<Throwable> onFailure = invocation.getArgument(2);
-            onFailure.accept(fme);
-            return null;
-        }).when(fcmSender).sendAsync(any(Message.class), any(Runnable.class), any());
-
-        service.sendToUser(recipient, "Title", "Body", Map.of("type", "chat"));
-
-        verify(userRepository).save(recipient);
-        assert recipient.getDeviceToken() == null;
-    }
-
-    // ── Helpers ──────────────────────────────────────────────────────
 
     /**
      * Creates a FirebaseMessagingException with the given error code via

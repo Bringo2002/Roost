@@ -6,7 +6,8 @@ import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.MessagingErrorCode;
 import com.google.firebase.messaging.Notification;
 import com.roost.model.User;
-import com.roost.repository.UserRepository;
+import com.roost.model.UserDeviceToken;
+import com.roost.repository.UserDeviceTokenRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,6 +15,7 @@ import org.springframework.context.annotation.DependsOn;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,26 +43,26 @@ public class FirebasePushService {
 
     /** FCM error codes that mean the token is permanently invalid. */
     static final Set<MessagingErrorCode> EVICTABLE_ERRORS = Set.of(
-            MessagingErrorCode.UNREGISTERED,
-            MessagingErrorCode.INVALID_ARGUMENT
+            // Not INVALID_ARGUMENT: a bad message raises that too.
+            MessagingErrorCode.UNREGISTERED
     );
 
     /** Max pushes per user per minute before throttling kicks in. */
-    static final int MAX_PUSHES_PER_MINUTE = 10;
+    static final int MAX_PUSHES_PER_MINUTE = 60;
 
     /** Per-user send counters, reset every 60s by {@link #resetPushCounters()}. */
     private final ConcurrentHashMap<Long, AtomicInteger> pushCounters = new ConcurrentHashMap<>();
 
     private final boolean configured;
-    private final UserRepository userRepository;
+    private final UserDeviceTokenRepository devices;
     private final FcmSender fcmSender;
     private final NotificationInboxService inbox;
 
     @Autowired
-    public FirebasePushService(UserRepository userRepository, FcmSender fcmSender,
+    public FirebasePushService(UserDeviceTokenRepository devices, FcmSender fcmSender,
                                NotificationInboxService inbox) {
         this.inbox = inbox;
-        this.userRepository = userRepository;
+        this.devices = devices;
         this.fcmSender = fcmSender;
         this.configured = !FirebaseApp.getApps().isEmpty();
         if (!configured) {
@@ -72,10 +74,10 @@ public class FirebasePushService {
      * Package-private constructor for unit tests that need to control the
      * configured flag without a live FirebaseApp.
      */
-    FirebasePushService(UserRepository userRepository, FcmSender fcmSender,
+    FirebasePushService(UserDeviceTokenRepository devices, FcmSender fcmSender,
                         NotificationInboxService inbox, boolean configured) {
         this.inbox = inbox;
-        this.userRepository = userRepository;
+        this.devices = devices;
         this.fcmSender = fcmSender;
         this.configured = configured;
     }
@@ -92,7 +94,7 @@ public class FirebasePushService {
 
     /**
      * Stores the notification in [recipient]'s list, then pushes it to their
-     * registered device, if any. Fire-and-forget: uses sendAsync() rather than send() so the
+     * registered devices, if any. Fire-and-forget: uses sendAsync() rather than send() so the
      * caller (e.g. the chat message HTTP handler) never blocks on a
      * round trip to FCM's servers. Never throws -- a delivery failure
      * (stale token, network issue, unconfigured service) is logged and
@@ -102,8 +104,8 @@ public class FirebasePushService {
         if (recipient == null) return;
         record(recipient, title, body, data);
         if (!configured) return;
-        String token = recipient.getDeviceToken();
-        if (token == null || token.isBlank()) return;
+        List<UserDeviceToken> targets = devices.findByUserId(recipient.getId());
+        if (targets.isEmpty()) return;
 
         // Per-user rate limit: drop excess pushes rather than flooding a device.
         AtomicInteger counter = pushCounters.computeIfAbsent(recipient.getId(), k -> new AtomicInteger(0));
@@ -112,6 +114,12 @@ public class FirebasePushService {
             return;
         }
 
+        for (UserDeviceToken target : targets) {
+            send(recipient.getId(), target.getToken(), title, body, data);
+        }
+    }
+
+    private void send(Long userId, String token, String title, String body, Map<String, String> data) {
         Message message = Message.builder()
                 .setToken(token)
                 .setNotification(Notification.builder().setTitle(title).setBody(body).build())
@@ -120,12 +128,12 @@ public class FirebasePushService {
 
         fcmSender.sendAsync(
                 message,
-                () -> log.info("push.sent userId={} type={}", recipient.getId(),
+                () -> log.info("push.sent userId={} type={}", userId,
                         data.getOrDefault("type", "unknown")),
                 t -> {
-                    log.warn("push.failed userId={} type={} error={}", recipient.getId(),
+                    log.warn("push.failed userId={} type={} error={}", userId,
                             data.getOrDefault("type", "unknown"), t.getMessage());
-                    evictStaleToken(recipient, t);
+                    evictStaleToken(userId, token, t);
                 }
         );
     }
@@ -140,19 +148,17 @@ public class FirebasePushService {
     }
 
     /**
-     * If FCM says the token is permanently invalid (app uninstalled, token
-     * rotated), null it out so we stop wasting round-trips on every future
-     * push to this user. The user's next app launch will register a fresh token.
+     * Forgets a token FCM says is gone (app uninstalled, token rotated). Only
+     * that row is removed; the user's next app launch registers a new one.
      */
-    void evictStaleToken(User recipient, Throwable t) {
+    void evictStaleToken(Long userId, String token, Throwable t) {
         if (!(t instanceof FirebaseMessagingException fme)) return;
         if (!EVICTABLE_ERRORS.contains(fme.getMessagingErrorCode())) return;
         try {
-            recipient.setDeviceToken(null);
-            userRepository.save(recipient);
-            log.info("push.token.evicted userId={} reason={}", recipient.getId(), fme.getMessagingErrorCode());
+            devices.removeToken(token);
+            log.info("push.token.evicted userId={} reason={}", userId, fme.getMessagingErrorCode());
         } catch (Exception e) {
-            log.warn("push.token.eviction.failed userId={}", recipient.getId(), e);
+            log.warn("push.token.eviction.failed userId={}", userId, e);
         }
     }
 

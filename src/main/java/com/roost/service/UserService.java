@@ -3,6 +3,7 @@ package com.roost.service;
 import com.roost.dto.UserProfileResponse;
 import com.roost.exception.ApiException;
 import com.roost.model.User;
+import com.roost.repository.UserDeviceTokenRepository;
 import com.roost.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,8 +15,11 @@ public class UserService {
     private final UserRepository userRepository;
     private final FirebasePhoneAuthService firebasePhoneAuthService;
     private final PropertyService propertyService;
+    private final UserDeviceTokenRepository deviceTokens;
 
-    public UserService(UserRepository userRepository, FirebasePhoneAuthService firebasePhoneAuthService, PropertyService propertyService) {
+    public UserService(UserRepository userRepository, FirebasePhoneAuthService firebasePhoneAuthService,
+                       PropertyService propertyService, UserDeviceTokenRepository deviceTokens) {
+        this.deviceTokens = deviceTokens;
         this.userRepository = userRepository;
         this.firebasePhoneAuthService = firebasePhoneAuthService;
         this.propertyService = propertyService;
@@ -57,7 +61,7 @@ public class UserService {
     }
 
     /** Max length for an FCM device token. Real tokens are ~163 chars; 4KB is generous. */
-    private static final int MAX_DEVICE_TOKEN_LENGTH = 4096;
+    private static final int MAX_DEVICE_TOKEN_LENGTH = 2048;
 
     /** Registers/updates this device's FCM token for push notifications. */
     public void setDeviceToken(User user, String token) {
@@ -67,17 +71,18 @@ public class UserService {
         if (token.length() > MAX_DEVICE_TOKEN_LENGTH) {
             throw ApiException.badRequest("fcmToken is too long");
         }
-        String trimmed = token.trim();
-        // One device, one account: drop this token from anyone else first.
-        userRepository.clearDeviceTokenFromOtherUsers(trimmed, user.getId());
-        user.setDeviceToken(trimmed);
-        userRepository.save(user);
+        // Moves the device from any other account it was registered to.
+        deviceTokens.register(user.getId(), token.trim());
     }
 
     /** Called on logout so this device stops receiving the account's pushes. */
-    public void clearDeviceToken(User user) {
-        user.setDeviceToken(null);
-        userRepository.save(user);
+    public void clearDeviceToken(User user, String token) {
+        if (token == null || token.isBlank()) {
+            // Older app versions do not say which device they are.
+            deviceTokens.removeAll(user.getId());
+        } else {
+            deviceTokens.removeDevice(user.getId(), token.trim());
+        }
     }
 
     /**

@@ -57,6 +57,7 @@ class AccountDeletionServiceTest {
     @Mock private MoveInInspectionRepository moveInInspectionRepository;
     @Mock private FileDeletionQueue fileDeletionQueue;
     @Mock private com.roost.repository.UserNotificationRepository userNotificationRepository;
+    @Mock private com.roost.repository.UserDeviceTokenRepository userDeviceTokenRepository;
 
     @InjectMocks
     private AccountDeletionService service;
