@@ -18,6 +18,11 @@ import java.time.LocalDateTime;
  * PropertyResponseDto, so a client's existing JSON parsing keeps working.
  * landlordPhone is intentionally omitted: nothing on the dashboard list
  * needs it.
+ *
+ * {@code country} is the listing's own country code (e.g. "KE"), so a client
+ * can price the row in the listing's currency rather than the viewer's. The
+ * column is nullable, so it is null for a row written before it existed;
+ * the key is always present.
  */
 public record PropertyListItemDto(
         Long id,
@@ -36,7 +41,8 @@ public record PropertyListItemDto(
         String endorsementToken,
         String ownerVerifyName,
         String ownerVerifyPhone,
-        String managerRole
+        String managerRole,
+        String country
 ) {
 
     public static PropertyListItemDto from(Property p) {
@@ -57,7 +63,8 @@ public record PropertyListItemDto(
                 p.getEndorsementToken(),
                 p.getOwnerVerifyName(),
                 p.getOwnerVerifyPhone(),
-                p.getManagerRole() != null ? p.getManagerRole() : "LANDLORD"
+                p.getManagerRole() != null ? p.getManagerRole() : "LANDLORD",
+                p.getCountry()
         );
     }
 }
