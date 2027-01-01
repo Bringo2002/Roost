@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @Repository
 public interface MessageRepository extends JpaRepository<Message, Long> {
@@ -38,6 +39,11 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
            "AND (:clearedBeforeId IS NULL OR m.id > :clearedBeforeId) ORDER BY m.timestamp ASC")
     List<Message> findChatHistoryAfter(@Param("user1") User user1, @Param("user2") User user2, @Param("afterId") Long afterId,
                                         @Param("clearedBeforeId") Long clearedBeforeId);
+
+    /** Ids of the people this user has exchanged messages with in both directions. */
+    @Query("SELECT DISTINCT m.sender.id FROM Message m WHERE m.recipient = :user "
+            + "AND m.sender IN (SELECT m2.recipient FROM Message m2 WHERE m2.sender = :user)")
+    Set<Long> findTwoWayPartnerIds(@Param("user") User user);
 
     /** Every message the user sent or received, in any conversation. Account
      *  erasure uses it to delete them along with their attachments. */

@@ -21,6 +21,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -163,5 +164,29 @@ class MessageRepositoryTest {
         assertEquals(second.getId(), page.get(0).getId(), "newest message must come first");
         assertEquals(first.getId(), page.get(1).getId());
         assertEquals(2, page.get(0).getReactions().size());
+    }
+
+    @Test
+    @DisplayName("findTwoWayPartnerIds: only people who have both sent and received")
+    void findTwoWayPartnerIds_needsAMessageEachWay() {
+        User writesOnly = persistUser("writesOnly");
+        User neverReplies = persistUser("neverReplies");
+        send(userA, userB);
+        send(userB, userA);
+        send(writesOnly, userA);
+        send(userA, neverReplies);
+        flushAndClear();
+
+        assertEquals(Set.of(userB.getId()), messageRepository.findTwoWayPartnerIds(userA));
+        assertEquals(Set.of(userA.getId()), messageRepository.findTwoWayPartnerIds(userB));
+    }
+
+    private void send(User from, User to) {
+        Message m = new Message();
+        m.setSender(from);
+        m.setRecipient(to);
+        m.setContent("hello");
+        m.setTimestamp(LocalDateTime.now());
+        em.persist(m);
     }
 }
