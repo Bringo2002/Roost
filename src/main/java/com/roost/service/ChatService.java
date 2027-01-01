@@ -434,6 +434,15 @@ public class ChatService {
         return visible;
     }
 
+    /**
+     * The people {@code user} has exchanged messages with in both directions,
+     * which is when each may see the other's phone number.
+     */
+    @Transactional(readOnly = true)
+    public Set<Long> findTwoWayPartnerIds(User user) {
+        return messageRepository.findTwoWayPartnerIds(user);
+    }
+
     @Transactional(readOnly = true)
     public long getUnreadCount(User user) {
         Long count = messageRepository.countUnreadNotBlocked(user);
@@ -498,6 +507,7 @@ public class ChatService {
         Map<Long, Message> lastMessages = batchLastMessages(user, partnerIds);
         Map<Long, Long> unreadCounts = batchUnreadCounts(partnerIds, user);
         Map<Long, Long> hiddenSince = batchHiddenSince(user);
+        Set<Long> twoWayIds = messageRepository.findTwoWayPartnerIds(user);
 
         List<ConversationSummaryDto> summaries = new ArrayList<>();
         for (User partner : filtered) {
@@ -508,7 +518,7 @@ public class ChatService {
             long unread = unreadCounts.getOrDefault(partner.getId(), 0L);
 
             ConversationSummaryDto dto = new ConversationSummaryDto();
-            dto.setPartner(ChatUserDto.from(partner));
+            dto.setPartner(ChatUserDto.partner(partner, twoWayIds.contains(partner.getId())));
             dto.setUnreadCount(unread);
             if (lastMsg != null) {
                 dto.setLastMessageContent(lastMsg.getContent());

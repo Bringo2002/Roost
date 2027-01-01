@@ -26,6 +26,7 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -98,6 +99,78 @@ class ChatControllerIntegrationTest {
         m.setNonce("nonce");
         m.setTimestamp(LocalDateTime.of(2025, 1, 1, 12, 0));
         return m;
+    }
+
+    // ================================================================
+    //  Contact details of the other participant
+    // ================================================================
+
+    private Message stubMessageWithContacts() {
+        Message m = stubMessage();
+        m.getSender().setEmail("alice@example.com");
+        m.getRecipient().setEmail("bob@example.com");
+        m.getRecipient().setPhone("+254700000002");
+        return m;
+    }
+
+    @Test
+    @DisplayName("history never carries the other person's email, and no phone before both have messaged")
+    void history_hidesPartnerContactsUntilTwoWay() throws Exception {
+        when(chatService.getChatHistory(user, 2L, null, null, null, true))
+                .thenReturn(List.of(stubMessageWithContacts()));
+
+        mockMvc.perform(get("/api/chat/history/2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].sender.email").value("alice@example.com"))
+                .andExpect(jsonPath("$[0].recipient.email").doesNotExist())
+                .andExpect(jsonPath("$[0].recipient.phone").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("history carries the other person's phone once both have messaged")
+    void history_sharesPartnerPhoneWhenTwoWay() throws Exception {
+        when(chatService.getChatHistory(user, 2L, null, null, null, true))
+                .thenReturn(List.of(stubMessageWithContacts()));
+        when(chatService.findTwoWayPartnerIds(user)).thenReturn(Set.of(2L));
+
+        mockMvc.perform(get("/api/chat/history/2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].recipient.phone").value("+254700000002"))
+                .andExpect(jsonPath("$[0].recipient.email").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("sending a first message does not return the recipient's contacts")
+    void sendMessage_doesNotRevealRecipientContacts() throws Exception {
+        when(chatService.sendMessage(any(User.class), any(SendMessageRequestDto.class)))
+                .thenReturn(stubMessageWithContacts());
+
+        mockMvc.perform(post("/api/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"recipientId\":2,\"content\":\"cipher\",\"nonce\":\"n\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recipient.email").doesNotExist())
+                .andExpect(jsonPath("$.recipient.phone").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /api/chat/active shares a phone only for a two-way conversation")
+    void activeChats_sharePhoneOnlyWhenTwoWay() throws Exception {
+        User bob = stubMessageWithContacts().getRecipient();
+        User carol = new User();
+        carol.setId(3L);
+        carol.setName("Carol");
+        carol.setEmail("carol@example.com");
+        carol.setPhone("+254700000003");
+        when(chatService.getActiveChats(user)).thenReturn(List.of(bob, carol));
+        when(chatService.findTwoWayPartnerIds(user)).thenReturn(Set.of(2L));
+
+        mockMvc.perform(get("/api/chat/active"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].phone").value("+254700000002"))
+                .andExpect(jsonPath("$[0].email").doesNotExist())
+                .andExpect(jsonPath("$[1].phone").doesNotExist())
+                .andExpect(jsonPath("$[1].email").doesNotExist());
     }
 
     // ================================================================
