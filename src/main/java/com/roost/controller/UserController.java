@@ -81,9 +81,11 @@ public class UserController {
 
     /** Unregisters this device's push token (the app calls this on logout). */
     @DeleteMapping("/me/fcm-token")
-    public ResponseEntity<Map<String, String>> clearDeviceToken(@AuthenticationPrincipal User user) {
+    public ResponseEntity<Map<String, String>> clearDeviceToken(
+            @AuthenticationPrincipal User user,
+            @RequestHeader(value = "X-Device-Token", required = false) String token) {
         if (user == null) return ResponseEntity.status(401).build();
-        userService.clearDeviceToken(user);
+        userService.clearDeviceToken(user, token);
         return ResponseEntity.ok(Map.of("status", "ok"));
     }
 

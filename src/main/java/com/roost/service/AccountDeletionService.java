@@ -13,6 +13,7 @@ import com.roost.repository.ChatVisibilityRepository;
 import com.roost.repository.MessageRepository;
 import com.roost.repository.MoveInInspectionRepository;
 import com.roost.model.UserNotification;
+import com.roost.repository.UserDeviceTokenRepository;
 import com.roost.repository.UserNotificationRepository;
 import com.roost.repository.PropertyRepository;
 import com.roost.repository.UserRepository;
@@ -80,6 +81,7 @@ public class AccountDeletionService {
     private final FileDeletionQueue fileDeletionQueue;
 
     private final UserNotificationRepository userNotificationRepository;
+    private final UserDeviceTokenRepository userDeviceTokenRepository;
 
     public AccountDeletionService(UserRepository userRepository,
                                   PropertyRepository propertyRepository,
@@ -90,7 +92,9 @@ public class AccountDeletionService {
                                   ChatVisibilityRepository chatVisibilityRepository,
                                   MoveInInspectionRepository moveInInspectionRepository,
                                   FileDeletionQueue fileDeletionQueue,
-                                  UserNotificationRepository userNotificationRepository) {
+                                  UserNotificationRepository userNotificationRepository,
+                                  UserDeviceTokenRepository userDeviceTokenRepository) {
+        this.userDeviceTokenRepository = userDeviceTokenRepository;
         this.userNotificationRepository = userNotificationRepository;
         this.userRepository = userRepository;
         this.propertyRepository = propertyRepository;
@@ -371,6 +375,7 @@ public class AccountDeletionService {
         chatVisibilityRepository.deleteAllInvolving(user);
         // Their own list, and other people's chat entries that carry their name.
         userNotificationRepository.deleteByUserId(user.getId());
+        userDeviceTokenRepository.removeAll(user.getId());
         userNotificationRepository.deleteByGroupKey(UserNotification.chatGroupKey(user.getId()));
     }
 
