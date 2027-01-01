@@ -4,6 +4,7 @@ import com.roost.dto.InvitationPageDto;
 import com.roost.dto.InviteMemberRequestDto;
 import com.roost.dto.MemberDto;
 import com.roost.dto.MemberPageDto;
+import com.roost.model.AssignmentStatus;
 import com.roost.exception.ApiException;
 import com.roost.model.MembershipRole;
 import com.roost.model.MembershipStatus;
@@ -15,6 +16,8 @@ import com.roost.model.User;
 import com.roost.repository.OrganisationAuditEventRepository;
 import com.roost.repository.OrganisationMembershipRepository;
 import com.roost.repository.OrganisationRepository;
+import com.roost.repository.PropertyAssignmentRepository;
+import com.roost.repository.PropertyRepository;
 import com.roost.service.AuthorizationService.Action;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.Pageable;
@@ -40,15 +43,21 @@ public class OrganisationMemberService {
     private final OrganisationMembershipRepository memberships;
     private final OrganisationAuditEventRepository audit;
     private final AuthorizationService authorization;
+    private final PropertyRepository properties;
+    private final PropertyAssignmentRepository assignments;
 
     public OrganisationMemberService(OrganisationRepository organisations,
                                      OrganisationMembershipRepository memberships,
                                      OrganisationAuditEventRepository audit,
-                                     AuthorizationService authorization) {
+                                     AuthorizationService authorization,
+                                     PropertyRepository properties,
+                                     PropertyAssignmentRepository assignments) {
         this.organisations = organisations;
         this.memberships = memberships;
         this.audit = audit;
         this.authorization = authorization;
+        this.properties = properties;
+        this.assignments = assignments;
     }
 
     /**
@@ -150,12 +159,14 @@ public class OrganisationMemberService {
     }
 
     /**
-     * Removes a member or withdraws an invitation.
+     * Removes a member or withdraws an invitation. A member's listing
+     * assignments end with it.
      *
      * @param user           the organisation admin
      * @param organisationId the organisation
      * @param membershipId   the member or invitation
-     * @throws ApiException 409 when it would leave no active admin
+     * @throws ApiException 409 when it would leave no active admin, or a listing
+     *                      without its contact
      */
     @Transactional
     public void remove(User user, Long organisationId, Long membershipId) {
@@ -172,7 +183,16 @@ public class OrganisationMemberService {
             throw ApiException.conflict("An organisation needs at least one admin");
         }
         String action = target.getStatus() == MembershipStatus.INVITED ? "INVITATION_WITHDRAWN" : "MEMBER_REMOVED";
-        target.end(user, null, LocalDateTime.now());
+        LocalDateTime now = LocalDateTime.now();
+        User member = target.getUser();
+        if (member != null) {
+            if (properties.existsByPublisherOrganisation_IdAndContactUser(organisationId, member)) {
+                throw ApiException.conflict("Choose another contact for this person's listings first");
+            }
+            assignments.findByOrganisation_IdAndUserAndStatus(organisationId, member, AssignmentStatus.ACTIVE)
+                    .forEach(a -> a.revoke(user, "Removed from the organisation", now));
+        }
+        target.end(user, null, now);
         record(organisationId, user, action, target);
     }
 

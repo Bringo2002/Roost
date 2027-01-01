@@ -861,4 +861,11 @@ public interface PropertyRepository extends JpaRepository<Property, Long> {
     /** A listing's country (ISO 3166-1 alpha-2), without loading the listing; empty when it has none. */
     @Query("select p.country from Property p where p.id = :id")
     Optional<String> findCountryById(@Param("id") Long id);
+
+    /**
+     * @param organisationId the publishing organisation
+     * @param contactUser    the person
+     * @return whether they are the named contact of any of its listings
+     */
+    boolean existsByPublisherOrganisation_IdAndContactUser(Long organisationId, User contactUser);
 }

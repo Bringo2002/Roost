@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 /** Who is assigned to which listing. */
@@ -34,4 +35,13 @@ public interface PropertyAssignmentRepository extends JpaRepository<PropertyAssi
      */
     Optional<PropertyAssignment> findByProperty_IdAndUserAndTypeAndStatus(
             Long propertyId, User user, AssignmentType type, AssignmentStatus status);
+
+    /**
+     * @param organisationId the organisation
+     * @param user           the person
+     * @param status         the status wanted
+     * @return all of that person's assignments for that organisation
+     */
+    List<PropertyAssignment> findByOrganisation_IdAndUserAndStatus(
+            Long organisationId, User user, AssignmentStatus status);
 }

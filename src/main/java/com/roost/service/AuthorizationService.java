@@ -1,5 +1,7 @@
 package com.roost.service;
 
+import com.roost.model.AssignmentStatus;
+import com.roost.model.AssignmentType;
 import com.roost.model.IdentityStatus;
 import com.roost.model.MembershipRole;
 import com.roost.model.MembershipStatus;
@@ -9,6 +11,7 @@ import com.roost.model.Property;
 import com.roost.model.Role;
 import com.roost.model.User;
 import com.roost.repository.OrganisationMembershipRepository;
+import com.roost.repository.PropertyAssignmentRepository;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,7 +25,8 @@ public class AuthorizationService {
     /** Things a person can ask to do. */
     public enum Action {
         EDIT_LISTING, PUBLISH_LISTING, DELETE_LISTING,
-        VIEW_MEMBERS, INVITE_MEMBER, REMOVE_MEMBER
+        VIEW_MEMBERS, INVITE_MEMBER, REMOVE_MEMBER,
+        VIEW_ASSIGNMENTS, ASSIGN_STAFF, SET_CONTACT
     }
 
     /** Which kind of authority allowed it. */
@@ -41,8 +45,12 @@ public class AuthorizationService {
 
     private final OrganisationMembershipRepository memberships;
 
-    public AuthorizationService(OrganisationMembershipRepository memberships) {
+    private final PropertyAssignmentRepository assignments;
+
+    public AuthorizationService(OrganisationMembershipRepository memberships,
+                                PropertyAssignmentRepository assignments) {
         this.memberships = memberships;
+        this.assignments = assignments;
     }
 
     /**
@@ -52,6 +60,9 @@ public class AuthorizationService {
      * @return whether they may
      */
     public Decision can(User user, Action action, Property listing) {
+        if (action == Action.VIEW_ASSIGNMENTS || action == Action.ASSIGN_STAFF || action == Action.SET_CONTACT) {
+            return canStaff(user, action, listing);
+        }
         boolean ownsAsLandlord = user.getRole() == Role.LANDLORD && listing.getOwner() != null
                 && listing.getOwner().getId().equals(user.getId());
         return switch (action) {
@@ -88,6 +99,31 @@ public class AuthorizationService {
             return deny(Denial.ORGANISATION_BLOCKED);
         }
         if (action != Action.VIEW_MEMBERS && user.getIdentityStatus() != IdentityStatus.VERIFIED) {
+            return deny(Denial.IDENTITY_NOT_VERIFIED);
+        }
+        return allow(Path.ORGANISATION);
+    }
+
+    /**
+     * Who works on an organisation's listing is decided by that organisation's
+     * admins, and by a manager assigned to the listing.
+     */
+    private Decision canStaff(User user, Action action, Property listing) {
+        Organisation publisher = listing.getPublisherOrganisation();
+        if (publisher == null) return deny(Denial.NOT_A_MEMBER);
+        var membership = memberships.findByOrganisation_IdAndUserAndStatus(
+                publisher.getId(), user, MembershipStatus.ACTIVE);
+        if (membership.isEmpty()) return deny(Denial.NOT_A_MEMBER);
+        MembershipRole role = membership.get().getRole();
+        boolean manages = role == MembershipRole.ORG_ADMIN
+                || (role == MembershipRole.MANAGER && assignments.findByProperty_IdAndUserAndTypeAndStatus(
+                        listing.getId(), user, AssignmentType.MANAGER, AssignmentStatus.ACTIVE).isPresent());
+        if (!user.isEnabled() || !user.isAccountNonLocked() || !manages) return deny(Denial.NOT_PERMITTED);
+        if (publisher.getStatus() == OrganisationStatus.SUSPENDED
+                || publisher.getStatus() == OrganisationStatus.REVOKED) {
+            return deny(Denial.ORGANISATION_BLOCKED);
+        }
+        if (action != Action.VIEW_ASSIGNMENTS && user.getIdentityStatus() != IdentityStatus.VERIFIED) {
             return deny(Denial.IDENTITY_NOT_VERIFIED);
         }
         return allow(Path.ORGANISATION);

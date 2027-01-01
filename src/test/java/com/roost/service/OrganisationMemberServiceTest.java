@@ -42,6 +42,8 @@ class OrganisationMemberServiceTest {
     @Mock private OrganisationMembershipRepository memberships;
     @Mock private OrganisationAuditEventRepository audit;
     @Mock private AuthorizationService authorization;
+    @Mock private com.roost.repository.PropertyRepository properties;
+    @Mock private com.roost.repository.PropertyAssignmentRepository assignments;
 
     @InjectMocks
     private OrganisationMemberService service;
@@ -124,5 +126,21 @@ class OrganisationMemberServiceTest {
         ApiException refused = assertThrows(ApiException.class, () -> service.accept(me, 3L));
 
         assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+    }
+
+    @Test
+    @DisplayName("a listing's contact cannot be removed")
+    void contactCannotBeRemoved() {
+        adminOfAcme();
+        OrganisationMembership member = new OrganisationMembership(
+                org.mockito.Mockito.mock(Organisation.class), me, MembershipRole.STAFF, MembershipStatus.ACTIVE);
+        when(member.getOrganisation().getId()).thenReturn(5L);
+        when(memberships.findForUpdate(3L)).thenReturn(Optional.of(member));
+        when(properties.existsByPublisherOrganisation_IdAndContactUser(5L, me)).thenReturn(true);
+
+        ApiException refused = assertThrows(ApiException.class, () -> service.remove(me, 5L, 3L));
+
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals(MembershipStatus.ACTIVE, member.getStatus());
     }
 }

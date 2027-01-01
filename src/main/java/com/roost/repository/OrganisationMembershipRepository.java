@@ -102,4 +102,14 @@ public interface OrganisationMembershipRepository extends JpaRepository<Organisa
      * @return whether that person already has a membership
      */
     boolean existsByOrganisation_IdAndUserAndStatusNot(Long organisationId, User user, MembershipStatus excluded);
+
+    /**
+     * @param organisationId the organisation
+     * @param userId         the person
+     * @param status         the membership status wanted
+     * @return that person's membership, user loaded
+     */
+    @EntityGraph(attributePaths = "user")
+    Optional<OrganisationMembership> findByOrganisation_IdAndUser_IdAndStatus(
+            Long organisationId, Long userId, MembershipStatus status);
 }
