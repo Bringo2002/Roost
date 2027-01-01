@@ -1,5 +1,6 @@
 package com.roost.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import org.hibernate.annotations.BatchSize;
@@ -248,6 +249,44 @@ public class Property {
     @ManyToOne
     @JoinColumn(name = "owner_id")
     private User owner;
+
+    /*
+     * Set only by server code. The create and update endpoints read this
+     * entity from the request body, and responses do not carry these yet.
+     */
+    @JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "publisher_organisation_id")
+    private Organisation publisherOrganisation;
+
+    @JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "contact_user_id")
+    private User contactUser;
+
+    /** @return the organisation that publishes this listing, or null for an individual's */
+    public Organisation getPublisherOrganisation() {
+        return publisherOrganisation;
+    }
+
+    /** @return the named contact of an organisation's listing, or null */
+    public User getContactUser() {
+        return contactUser;
+    }
+
+    /**
+     * Sets publisher and contact together; a listing has both or neither.
+     *
+     * @param organisation the publisher, or null
+     * @param contact      the named contact, or null
+     */
+    public void setPublisher(Organisation organisation, User contact) {
+        if ((organisation == null) != (contact == null)) {
+            throw new IllegalArgumentException("A publisher needs a contact, and a contact a publisher");
+        }
+        this.publisherOrganisation = organisation;
+        this.contactUser = contact;
+    }
 
     @Transient
     private Double averageRating;
