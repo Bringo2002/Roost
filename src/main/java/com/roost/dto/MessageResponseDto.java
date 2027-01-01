@@ -1,9 +1,11 @@
 package com.roost.dto;
 
 import com.roost.model.Message;
+import com.roost.model.User;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Response shape for sendMessage/getChatHistory/editMessage. Mirrors
@@ -35,10 +37,10 @@ public class MessageResponseDto {
     private final String attachmentMeta;
     private final String attachmentMetaNonce;
 
-    public MessageResponseDto(Message m) {
+    private MessageResponseDto(Message m, Long viewerId, Set<Long> twoWayPartnerIds) {
         this.id = m.getId();
-        this.sender = ChatUserDto.from(m.getSender());
-        this.recipient = ChatUserDto.from(m.getRecipient());
+        this.sender = participant(m.getSender(), viewerId, twoWayPartnerIds);
+        this.recipient = participant(m.getRecipient(), viewerId, twoWayPartnerIds);
         this.content = m.getContent();
         this.nonce = m.getNonce();
         this.timestamp = m.getTimestamp();
@@ -54,12 +56,27 @@ public class MessageResponseDto {
         this.attachmentMetaNonce = m.getAttachmentMetaNonce();
     }
 
-    public static MessageResponseDto from(Message m) {
-        return m == null ? null : new MessageResponseDto(m);
+    /**
+     * The message as {@code viewerId} may see it.
+     *
+     * @param m the message, or null
+     * @param viewerId the signed-in participant
+     * @param twoWayPartnerIds the people the viewer has exchanged messages
+     *        with in both directions
+     */
+    public static MessageResponseDto from(Message m, Long viewerId, Set<Long> twoWayPartnerIds) {
+        return m == null ? null : new MessageResponseDto(m, viewerId, twoWayPartnerIds);
     }
 
-    public static List<MessageResponseDto> from(List<Message> messages) {
-        return messages.stream().map(MessageResponseDto::new).toList();
+    /** {@link #from(Message, Long, Set)} for a page of history. */
+    public static List<MessageResponseDto> from(List<Message> messages, Long viewerId, Set<Long> twoWayPartnerIds) {
+        return messages.stream().map(m -> new MessageResponseDto(m, viewerId, twoWayPartnerIds)).toList();
+    }
+
+    private static ChatUserDto participant(User user, Long viewerId, Set<Long> twoWayPartnerIds) {
+        return user.getId().equals(viewerId)
+                ? ChatUserDto.own(user)
+                : ChatUserDto.partner(user, twoWayPartnerIds.contains(user.getId()));
     }
 
     public Long getId() { return id; }

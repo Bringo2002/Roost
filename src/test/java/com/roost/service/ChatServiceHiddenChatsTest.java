@@ -20,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -153,5 +154,24 @@ class ChatServiceHiddenChatsTest {
 
         verify(chatVisibilityRepository, times(1)).findHiddenChats(me);
         verify(chatVisibilityRepository, never()).findByUserAndPartner(any(), any());
+    }
+
+    @Test
+    @DisplayName("the conversation list shares a partner's phone only when both have messaged")
+    void conversationList_sharesPhoneOnlyWhenTwoWay() {
+        bob.setPhone("+254700000002");
+        carol.setPhone("+254700000003");
+        when(messageRepository.findActiveChatPartners(me)).thenReturn(List.of(bob, carol));
+        when(messageRepository.findLastMessagesForPartners(any(), any()))
+                .thenReturn(rows(lastMessage(10L, bob, me), lastMessage(11L, carol, me)));
+        when(messageRepository.findTwoWayPartnerIds(me)).thenReturn(Set.of(2L));
+
+        List<ConversationSummaryDto> summaries = chatService.getConversations(me);
+
+        assertEquals(2, summaries.size());
+        for (ConversationSummaryDto summary : summaries) {
+            String expected = summary.getPartner().getId() == 2L ? "+254700000002" : null;
+            assertEquals(expected, summary.getPartner().getPhone());
+        }
     }
 }

@@ -4,15 +4,12 @@ import com.roost.model.User;
 import java.time.LocalDateTime;
 
 /**
- * A chat participant's identity, as seen by the person they're
- * messaging. Deliberately includes email -- the frontend's message
- * ownership check (chat_room_page.dart: `sender.email == currentUserEmail`)
- * depends on it, so dropping it would break message bubble alignment,
- * not just reduce exposure. Includes phone (contact info both chat
- * participants are meant to exchange) and lastActiveAt (drives the
- * online/last-seen indicator). Deliberately excludes role and
- * savedPropertyIds -- a chat partner has no legitimate need to see
- * what someone else has saved/favorited.
+ * A chat participant, as returned to the signed-in user. Their own entry
+ * carries their email, which the app compares with the signed-in email to
+ * tell their messages from the other person's. The other person's email is
+ * never included, and their phone number only once each has messaged the
+ * other, so that messaging a stranger does not reveal how to reach them.
+ * Includes lastActiveAt, which drives the online/last-seen indicator.
  */
 public class ChatUserDto {
 
@@ -30,11 +27,20 @@ public class ChatUserDto {
         this.lastActiveAt = lastActiveAt;
     }
 
-    public static ChatUserDto from(User user) {
-        if (user == null) {
-            return null;
-        }
+    /** The signed-in user's own entry. */
+    public static ChatUserDto own(User user) {
         return new ChatUserDto(user.getId(), user.getName(), user.getEmail(), user.getPhone(), user.getLastActiveAt());
+    }
+
+    /**
+     * The other person's entry.
+     *
+     * @param user the other person
+     * @param sharePhone whether each of the two has messaged the other
+     */
+    public static ChatUserDto partner(User user, boolean sharePhone) {
+        return new ChatUserDto(user.getId(), user.getName(), null,
+                sharePhone ? user.getPhone() : null, user.getLastActiveAt());
     }
 
     public Long getId() {

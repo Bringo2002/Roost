@@ -6,6 +6,7 @@ import com.roost.dto.EditMessageRequestDto;
 import com.roost.dto.MessageResponseDto;
 import com.roost.dto.ReactionRequestDto;
 import com.roost.dto.SendMessageRequestDto;
+import com.roost.model.Message;
 import com.roost.model.User;
 import com.roost.service.ChatService;
 import jakarta.validation.Valid;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/chat")
@@ -32,7 +34,8 @@ public class ChatController {
     public ResponseEntity<MessageResponseDto> sendMessage(@AuthenticationPrincipal User sender,
                                                 @Valid @RequestBody SendMessageRequestDto dto) {
         if (sender == null) return ResponseEntity.status(401).build();
-        return ResponseEntity.ok(MessageResponseDto.from(chatService.sendMessage(sender, dto)));
+        Message sent = chatService.sendMessage(sender, dto);
+        return ResponseEntity.ok(MessageResponseDto.from(sent, sender.getId(), chatService.findTwoWayPartnerIds(sender)));
     }
 
     @GetMapping("/history/{userId}")
@@ -43,8 +46,8 @@ public class ChatController {
                                                           @RequestParam(required = false) Integer limit,
                                                           @RequestParam(defaultValue = "true") boolean inlineAttachments) {
         if (user == null) return ResponseEntity.status(401).build();
-        return ResponseEntity.ok(MessageResponseDto.from(
-                chatService.getChatHistory(user, userId, beforeId, afterId, limit, inlineAttachments)));
+        List<Message> history = chatService.getChatHistory(user, userId, beforeId, afterId, limit, inlineAttachments);
+        return ResponseEntity.ok(MessageResponseDto.from(history, user.getId(), chatService.findTwoWayPartnerIds(user)));
     }
 
     /**
@@ -64,7 +67,11 @@ public class ChatController {
     @GetMapping("/active")
     public ResponseEntity<List<ChatUserDto>> getActiveChats(@AuthenticationPrincipal User user) {
         if (user == null) return ResponseEntity.status(401).build();
-        return ResponseEntity.ok(chatService.getActiveChats(user).stream().map(ChatUserDto::from).toList());
+        List<User> partners = chatService.getActiveChats(user);
+        Set<Long> twoWayIds = chatService.findTwoWayPartnerIds(user);
+        return ResponseEntity.ok(partners.stream()
+                .map(partner -> ChatUserDto.partner(partner, twoWayIds.contains(partner.getId())))
+                .toList());
     }
 
     @GetMapping("/unread-count")
@@ -86,8 +93,8 @@ public class ChatController {
                                                 @PathVariable Long messageId,
                                                 @Valid @RequestBody EditMessageRequestDto dto) {
         if (user == null) return ResponseEntity.status(401).build();
-        return ResponseEntity.ok(MessageResponseDto.from(chatService.editMessage(
-                user, messageId, dto.getContent(), dto.getNonce())));
+        Message edited = chatService.editMessage(user, messageId, dto.getContent(), dto.getNonce());
+        return ResponseEntity.ok(MessageResponseDto.from(edited, user.getId(), chatService.findTwoWayPartnerIds(user)));
     }
 
     @DeleteMapping("/{messageId}")
