@@ -40,7 +40,7 @@ class PropertyControllerPositionTest {
         propertyService = mock(PropertyService.class);
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new JacksonJsonHttpMessageConverter())

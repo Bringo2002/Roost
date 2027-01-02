@@ -157,4 +157,18 @@ class PropertyVerificationTest {
         assertEquals(DocumentsState.UPLOADED, of(p).documents());
         assertTrue(of(p).badgeEarned());
     }
+
+    @Test
+    @DisplayName("accepted legacy documents and an earned badge never establish authority")
+    void documentsAndBadgeNeverEstablishAuthority() {
+        Property p = listing();
+        p.getOwner().setPhoneVerified(true);
+        p.setGpsVerified(true);
+        p.setPhotoApproved(true);
+        p.setDocumentVerified(true);
+
+        assertEquals(DocumentsState.ACCEPTED, of(p).documents());
+        assertTrue(of(p).badgeEarned());
+        assertEquals(AuthorityState.NOT_ESTABLISHED, of(p).authority());
+    }
 }

@@ -11,6 +11,10 @@ import com.roost.model.User;
 import com.roost.model.Role;
 import com.roost.repository.MediaHashRepository;
 import com.roost.service.AdminListingService;
+import com.roost.service.AuthorizationService;
+import com.roost.service.AuthorizationService.Action;
+import com.roost.service.AuthorizationService.Decision;
+import com.roost.service.AuthorizationService.Path;
 import com.roost.service.GpsReading;
 import com.roost.service.MediaUploadPolicy;
 import com.roost.service.MediaUrlPolicy;
@@ -50,6 +54,7 @@ public class PropertyController {
     private final RentEstimateService rentEstimateService;
     private final RateLimiterService rateLimiterService;
     private final AdminListingService adminListingService;
+    private final AuthorizationService authorization;
 
     @org.springframework.beans.factory.annotation.Autowired
     private R2StorageService r2StorageService;
@@ -69,12 +74,13 @@ public class PropertyController {
 
     public PropertyController(PropertyService propertyService, PropertyRiskService propertyRiskService,
                                RentEstimateService rentEstimateService, RateLimiterService rateLimiterService,
-                               AdminListingService adminListingService) {
+                               AdminListingService adminListingService, AuthorizationService authorization) {
         this.propertyService = propertyService;
         this.propertyRiskService = propertyRiskService;
         this.rentEstimateService = rentEstimateService;
         this.rateLimiterService = rateLimiterService;
         this.adminListingService = adminListingService;
+        this.authorization = authorization;
     }
 
     private static final int DEFAULT_PAGE_SIZE = 20;
@@ -260,7 +266,7 @@ public class PropertyController {
             return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         }
         Property property = propertyService.getPropertyById(id);
-        if (user.getRole() != Role.LANDLORD || property.getOwner() == null || !property.getOwner().getId().equals(user.getId())) {
+        if (!authorization.can(user, Action.CONFIRM_AVAILABILITY, property).allowed()) {
             return ResponseEntity.status(403).body(Map.of("error", "Only property owner can confirm availability."));
         }
         return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.confirmAvailability(id)));
@@ -281,7 +287,7 @@ public class PropertyController {
             return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         }
         Property property = propertyService.getPropertyById(id);
-        if (user.getRole() != Role.LANDLORD || property.getOwner() == null || !property.getOwner().getId().equals(user.getId())) {
+        if (!authorization.can(user, Action.VERIFY_LOCATION, property).allowed()) {
             return ResponseEntity.status(403).body(Map.of("error", "Only property owner can verify this location."));
         }
         Double lat = body.get("latitude");
@@ -828,13 +834,11 @@ public class PropertyController {
             return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         }
         Property property = propertyService.getPropertyById(id);
-        boolean isOwner = property.getOwner() != null && property.getOwner().getId().equals(user.getId())
-                && user.getRole() == Role.LANDLORD;
-        boolean isAdmin = user.getRole() == Role.ADMIN;
-        if (!isOwner && !isAdmin) {
+        Decision decision = authorization.can(user, Action.DELETE_LISTING, property);
+        if (!decision.allowed()) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
         }
-        if (isAdmin) {
+        if (decision.path() == Path.ADMIN) {
             // An admin's deletion is an audited admin action; the optional reason is kept in the log.
             adminListingService.deleteListing(user, id, reason);
         } else {
@@ -849,7 +853,7 @@ public class PropertyController {
             return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         }
         Property existing = propertyService.getPropertyById(id);
-        if (user.getRole() != Role.LANDLORD || existing.getOwner() == null || !existing.getOwner().getId().equals(user.getId())) {
+        if (!authorization.can(user, Action.EDIT_LISTING, existing).allowed()) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
         }
         ResponseEntity<?> badMedia = rejectForeignMedia(user, property, existing);
@@ -880,7 +884,7 @@ public class PropertyController {
             return ResponseEntity.badRequest().body(Map.of("error", "available is required"));
         }
         Property existing = propertyService.getPropertyById(id);
-        if (user.getRole() != Role.LANDLORD || existing.getOwner() == null || !existing.getOwner().getId().equals(user.getId())) {
+        if (!authorization.can(user, Action.EDIT_LISTING, existing).allowed()) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
         }
         return ResponseEntity.ok(PropertyResponseDto.forOwner(propertyService.setAvailability(id, available)));
@@ -909,7 +913,7 @@ public class PropertyController {
             return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         }
         Property existing = propertyService.getPropertyById(id);
-        if (user.getRole() != Role.LANDLORD || existing.getOwner() == null || !existing.getOwner().getId().equals(user.getId())) {
+        if (!authorization.can(user, Action.PUBLISH_LISTING, existing).allowed()) {
             return ResponseEntity.status(403).body(Map.of("error", "Unauthorized"));
         }
         if (!"PUBLISHED".equals(existing.getStatus())) {

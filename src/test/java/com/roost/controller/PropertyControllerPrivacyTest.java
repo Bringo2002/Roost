@@ -60,7 +60,7 @@ class PropertyControllerPrivacyTest {
 
         PropertyController controller = new PropertyController(
                 propertyService, propertyRiskService,
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

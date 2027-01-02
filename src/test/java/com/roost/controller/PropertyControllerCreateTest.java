@@ -48,7 +48,7 @@ class PropertyControllerCreateTest {
 
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
 
         // Same standalone setup as PropertyControllerPrivacyTest; see the
         // comment there for why the converter is pinned to Jackson JSON.

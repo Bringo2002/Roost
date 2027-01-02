@@ -55,7 +55,7 @@ class PropertyControllerPublishDraftMediaTest {
         when(storage.getPublicBaseUrl()).thenReturn(BASE);
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
         ReflectionTestUtils.setField(controller, "r2StorageService", storage);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

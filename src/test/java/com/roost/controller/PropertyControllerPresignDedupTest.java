@@ -61,7 +61,7 @@ class PropertyControllerPresignDedupTest {
         hashes = mock(MediaHashRepository.class);
         PropertyController controller = new PropertyController(
                 mock(PropertyService.class), mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
         ReflectionTestUtils.setField(controller, "r2StorageService", storage);
         ReflectionTestUtils.setField(controller, "mediaHashRepository", hashes);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)

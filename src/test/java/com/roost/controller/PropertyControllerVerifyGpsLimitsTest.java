@@ -64,7 +64,7 @@ class PropertyControllerVerifyGpsLimitsTest {
         propertyService = mock(PropertyService.class);
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), new RateLimiterService(), mock(AdminListingService.class));
+                mock(RentEstimateService.class), new RateLimiterService(), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

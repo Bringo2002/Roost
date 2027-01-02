@@ -62,7 +62,7 @@ class PropertyControllerViewTest {
     private MockMvc mockMvcFor(User principal) {
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), rateLimiterService, mock(AdminListingService.class));
+                mock(RentEstimateService.class), rateLimiterService, mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
         return MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(principalResolver(principal))

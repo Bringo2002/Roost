@@ -16,15 +16,15 @@ import org.springframework.stereotype.Service;
 
 /**
  * The one place that answers whether a person may do something to a resource.
- * It denies by default. Listing rules match what {@code PropertyController}
- * does today; the controller does not call this yet.
+ * It denies by default. Its listing rules match what {@code PropertyController}
+ * enforced inline before, and the controller now asks it for them.
  */
 @Service
 public class AuthorizationService {
 
     /** Things a person can ask to do. */
     public enum Action {
-        EDIT_LISTING, PUBLISH_LISTING, DELETE_LISTING,
+        EDIT_LISTING, PUBLISH_LISTING, DELETE_LISTING, CONFIRM_AVAILABILITY, VERIFY_LOCATION,
         VIEW_MEMBERS, INVITE_MEMBER, REMOVE_MEMBER,
         VIEW_ASSIGNMENTS, ASSIGN_STAFF, SET_CONTACT
     }
@@ -66,7 +66,7 @@ public class AuthorizationService {
         boolean ownsAsLandlord = user.getRole() == Role.LANDLORD && listing.getOwner() != null
                 && listing.getOwner().getId().equals(user.getId());
         return switch (action) {
-            case EDIT_LISTING, PUBLISH_LISTING -> ownsAsLandlord ? allow(Path.INDIVIDUAL) : deny(Denial.NOT_PERMITTED);
+            case EDIT_LISTING, PUBLISH_LISTING, CONFIRM_AVAILABILITY, VERIFY_LOCATION -> ownsAsLandlord ? allow(Path.INDIVIDUAL) : deny(Denial.NOT_PERMITTED);
             case DELETE_LISTING -> ownsAsLandlord ? allow(Path.INDIVIDUAL)
                     : user.getRole() == Role.ADMIN ? allow(Path.ADMIN) : deny(Denial.NOT_PERMITTED);
             default -> deny(Denial.NOT_PERMITTED);

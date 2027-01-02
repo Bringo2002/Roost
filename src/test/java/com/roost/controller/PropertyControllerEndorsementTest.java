@@ -24,7 +24,7 @@ class PropertyControllerEndorsementTest {
     private final PropertyService propertyService = mock(PropertyService.class);
     private final PropertyController controller = new PropertyController(
             propertyService, mock(PropertyRiskService.class), mock(RentEstimateService.class),
-            mock(RateLimiterService.class), mock(AdminListingService.class));
+            mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
 
     private static Property listing() {
         Property property = new Property();

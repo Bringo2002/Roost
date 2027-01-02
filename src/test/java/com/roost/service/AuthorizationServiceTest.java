@@ -55,6 +55,45 @@ class AuthorizationServiceTest {
         }
     }
 
+    @Test
+    @DisplayName("confirming availability and verifying the location follow the same owner rule")
+    void ownerOnlyActions() {
+        Property listing = new Property();
+        listing.setOwner(user(1, Role.LANDLORD));
+        for (Action action : new Action[]{Action.CONFIRM_AVAILABILITY, Action.VERIFY_LOCATION}) {
+            assertTrue(allowed(user(1, Role.LANDLORD), action, listing));
+            assertFalse(allowed(user(1, Role.TENANT), action, listing));
+            assertFalse(allowed(user(2, Role.LANDLORD), action, listing));
+            assertFalse(allowed(user(3, Role.ADMIN), action, listing));
+        }
+    }
+
+    @Test
+    @DisplayName("a listing with no owner can be deleted only by an admin")
+    void ownerlessListing() {
+        Property seeded = new Property();
+        for (Action action : new Action[]{Action.EDIT_LISTING, Action.PUBLISH_LISTING,
+                Action.CONFIRM_AVAILABILITY, Action.VERIFY_LOCATION}) {
+            assertFalse(allowed(user(1, Role.LANDLORD), action, seeded));
+            assertFalse(allowed(user(3, Role.ADMIN), action, seeded));
+        }
+        assertFalse(allowed(user(1, Role.LANDLORD), Action.DELETE_LISTING, seeded));
+        assertTrue(allowed(user(3, Role.ADMIN), Action.DELETE_LISTING, seeded));
+    }
+
+    @Test
+    @DisplayName("the decision names the path: the owner is individual, an admin delete is admin")
+    void decisionPath() {
+        Property listing = new Property();
+        listing.setOwner(user(1, Role.LANDLORD));
+        assertEquals(AuthorizationService.Path.INDIVIDUAL,
+                authorization.can(user(1, Role.LANDLORD), Action.DELETE_LISTING, listing).path());
+        assertEquals(AuthorizationService.Path.ADMIN,
+                authorization.can(user(3, Role.ADMIN), Action.DELETE_LISTING, listing).path());
+        assertEquals(AuthorizationService.Path.NONE,
+                authorization.can(user(2, Role.LANDLORD), Action.DELETE_LISTING, listing).path());
+    }
+
     private Denial denial(User user, Action action, MembershipRole role) {
         User creator = user(9, Role.TENANT);
         Organisation organisation = new Organisation("Acme", "Acme", null, null, creator);

@@ -44,7 +44,7 @@ class PropertyControllerFeedSortTest {
         when(propertyService.getAllProperties(any(), any(), any(Pageable.class))).thenReturn(List.of());
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 // Same pinning as the other standalone controller tests: avoid the XML converter.

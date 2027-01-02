@@ -59,7 +59,7 @@ class PropertyControllerSecurityTest {
 
         PropertyController controller = new PropertyController(
                 propertyService, mock(PropertyRiskService.class),
-                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class));
+                mock(RentEstimateService.class), mock(RateLimiterService.class), mock(AdminListingService.class), PropertyControllerTestSupport.authorization());
 
         // Field-injected dependencies — set via reflection.
         ReflectionTestUtils.setField(controller, "r2StorageService", r2StorageService);
